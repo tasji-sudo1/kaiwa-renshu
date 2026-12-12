@@ -83,7 +83,7 @@ select,input[type=range]{width:100%;min-height:44px;border-radius:10px;border:1p
     <div id="status">丸いボタンを押すと会話がはじまります</div>
     <div id="live"></div>
     <div id="cd" hidden><i id="cdbar"></i></div>
-    <div id="dbg"><span id="dstate">待機中</span><span class="meter"><i id="lvl"></i></span><button class="btn" id="copylog">ログをコピー</button></div>
+    <div id="dbg"><span id="dstate">待機中</span><span class="meter"><i id="lvl"></i></span><span id="lat"></span><button class="btn" id="copylog">ログをコピー</button></div>
     <div class="row">
       <button class="btn" id="send" hidden>今の声を送る</button>
       <button class="btn" id="stop" hidden>会話を止める</button>
@@ -102,14 +102,14 @@ select,input[type=range]{width:100%;min-height:44px;border-radius:10px;border:1p
       <label>話題<select id="topic"></select></label>
       <label>声<select id="voice"><option value="el">ElevenLabs（Diego / Antoine）</option><option value="browser">Chromeの声（予備）</option></select></label>
       <label>話す速さ <span id="ratev">0.8</span><input type="range" id="rate" min="0.7" max="1.2" step="0.05" value="0.8"></label>
-      <label>話し終わりの待ち時間 <span id="waitv">3</span>秒<input type="range" id="wait" min="1" max="5" step="0.5" value="3"></label>
+      <label>話し終わりの待ち時間 <span id="waitv">0.9</span>秒<input type="range" id="wait" min="0.5" max="3" step="0.1" value="0.9"></label>
     </div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="testv">声を試す</button></div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="editkeys">カギを入れ直す</button></div>
-    <p class="note">版 2026-12-12 16:10（画面の一番下にも出ています）</p>
+    <p class="note">版 2026-12-12 16:35（画面の一番下にも出ています）</p>
     <p class="note">日本語訳・カタカナ・返事の例は画面だけに出て、読み上げはされません。設定はこのブラウザに保存されます。</p>
   </details>
-  <p class="note" style="text-align:center">版 2026-12-12 16:10</p>
+  <p class="note" style="text-align:center">版 2026-12-12 16:35</p>
 </main>
 <script>
 {
@@ -124,14 +124,9 @@ const LANGS={
     topics:["フリートーク","自己紹介","カフェで注文（パリ）","駅で道や切符をたずねる","ホテルのチェックイン","仕事の自己紹介","パーティーで世間話","趣味","週末の予定"]}
 };
 const LEVELS={
-  A1:`complete beginner who knows almost no words yet.
-- Speak 1 or 2 very short sentences per turn, at most about 6 words each.
-- Only the most common everyday words and the present tense. No idioms or slang.
-- Ask one simple question at a time that can be answered with one or two words, often offering a choice or a yes/no question.
-- Repeat key words. If the learner seems lost, say it again even more simply.
-- Treat Japanese answers as normal: reply with the short phrase they need and invite them to repeat it.`,
-  A2:`beginner. 1 or 2 short sentences, at most about 10 words each, present tense and simple past, everyday vocabulary, simple questions.`,
-  B1:`intermediate. Natural everyday speech, 1 to 3 sentences, all common tenses.`
+  A1:"absolute beginner: 1-2 sentences of max 6 words, basic present tense, one easy question (yes/no or a choice). Repeat key words.",
+  A2:"beginner: 1-2 short sentences, present and simple past, one simple question.",
+  B1:"intermediate: 1-3 natural sentences."
 };
 const GEMINI_MODELS=["gemini-3.8-flash-lite","gemini-flash-lite-latest","gemini-3.8-flash","gemini-flash-latest","gemini-2.5-flash-lite","gemini-2.5-flash"];
 const EL_MODELS=["eleven_flash_v2_5","eleven_turbo_v2_5","eleven_multilingual_v2"];
@@ -140,7 +135,7 @@ const store={get(k,d){try{const v=localStorage.getItem("tutor."+k);return v==nul
 let lang=(location.hash==="#fr")?"fr":(location.hash==="#es"?"es":store.get("lang","es"));
 let hist={es:store.get("hist.es",[]),fr:store.get("hist.fr",[])};
 let state="idle",running=false,heard="",partial="",silenceT=null,abortC=null;
-let gThink=0,gIdx=0,eIdx=0,elDead=false;
+const busyUntil={};let gThink=0,gIdx=0,eIdx=0,elDead=false;
 
 function warn(t,key){$("warnt").textContent=t||"";$("warnkey").hidden=!key;$("warn").style.display=t?"block":"none"}
 function L(){return LANGS[lang]}
@@ -155,7 +150,7 @@ $("editkeys").onclick=openKeys;$("keybtn").onclick=openKeys;$("warnkey").onclick
 
 function setUI(s,msg){
   const m=$("mic");m.className=s==="idle"?"":s;
-  const tx={idle:"丸いボタンを押すと話せます",wait:"…",listen:"どうぞ話してください（話し終わって"+$("wait").value+"秒たつと送ります）",think:L().tutor+"が考えています…",speak:L().tutor+"が話しています（ボタンを押すと止めて話せます）"};
+  const tx={idle:"丸いボタンを押すと話せます",wait:"…",listen:"どうぞ話してください",think:L().tutor+"が考えています…",speak:L().tutor+"が話しています（ボタンを押すと止めて話せます）"};
   $("status").textContent=msg||tx[s]||"";$("dstate").textContent={idle:"待機中",wait:"準備中",listen:"聞いています",think:"送信中・考え中",speak:"話しています"}[s]||s;
   $("send").hidden=true;$("stop").hidden=!running;
 }
@@ -182,24 +177,14 @@ function save(){hist[lang]=hist[lang].slice(-40);store.set("hist."+lang,hist[lan
 
 function sysPrompt(){
   const l=L(),lv=$("level").value,topic=$("topic").value,beg=lv!=="B1";
-  return `You are ${l.tutor}, ${l.desc}. You are a patient ${l.name} conversation partner for a Japanese native speaker. This is a live voice conversation, like a phone call: everything before the notes marker is read aloud by text-to-speech.
-
-Learner level: ${lv}, ${LEVELS[lv]}
-${topic==="フリートーク"?"Free conversation: follow the learner's interests.":"Conversation topic chosen by the learner (in Japanese): "+topic+". Steer the conversation or a simple role-play around it."}
-${l.extra}
-
-Reply format, every turn:
-1. Your spoken reply in ${l.name} only. Keep it short, as described for the level. Usually end with a question. No emoji, markdown, lists, parentheses, romanization or Japanese in this part.
-2. A line containing exactly ${MARK}
-3. Notes in Japanese for the screen only, each on its own line, no markdown, in this order:
-訳: Japanese translation of your spoken reply.
-${beg?"読み: your spoken reply written in katakana.\n":""}訂正: if the learner's last message had mistakes, quote it and give the natural ${l.name} with a short reason in Japanese; if it was fine, a short compliment. Omit on the first turn.
-語彙: 1 to 3 useful words: word（カタカナ）= meaning. Omit if nothing useful.
-${beg?`返答例: one or two very short answers the learner could say next, each as: ${l.name} phrase（カタカナ）= 日本語.`:""}
-
-When the learner's turn is an audio recording: begin your answer with one line "@@HEARD@@ " followed by an exact transcription of what the learner said (keep their language; Japanese stays Japanese), then continue with the normal reply format on the next line. If the recording has no understandable speech, answer only "@@HEARD@@ @@EMPTY@@".
-
-Rules: corrections go in the notes, not the spoken part. The learner's words come from speech recognition, so ignore glitches and missing punctuation. If the learner speaks Japanese or does not understand, help in very simple ${l.name} and explain in the notes. Answer Japanese grammar questions in the notes. Be warm and encouraging.`;
+  return `You are ${l.tutor}, a warm ${l.name} tutor talking by voice with a Japanese learner. Level ${lv}: ${LEVELS[lv]}${topic==="フリートーク"?"":" Topic: "+topic+"."}
+Output:
+${l.name} spoken reply only (no emoji, brackets or Japanese)
+${MARK}
+訳: Japanese translation
+${beg?"読み: katakana reading\n":""}訂正: correction of the learner's last line, or a short compliment (omit on first turn)
+${beg?"返答例: 1-2 short answers: phrase（カタカナ）= 日本語":""}
+If the learner speaks Japanese, give the phrase they need. If my turn is audio, first write "@@HEARD@@ " + exact transcript on its own line ("@@HEARD@@ @@EMPTY@@" if no speech).`;
 }
 
 /* ---- Gemini (streaming) ---- */
@@ -208,19 +193,23 @@ async function gemini(messages,onText,signal){
   const contents=[];for(const m of messages.filter(m=>m.parts||(m.content&&String(m.content).trim()))){const role=m.role==="assistant"?"model":"user";const last=contents[contents.length-1];
     const parts=m.parts||[{text:m.content}];
     if(last&&last.role===role)last.parts.push(...parts);else contents.push({role,parts:[...parts]})}
-  let tries=0;const TH3=[{thinkingLevel:"minimal"},{thinkingLevel:"low"},null];
+  let tries=0,mi=gIdx,busyHops=0;const N=GEMINI_MODELS.length;const TH3=[{thinkingLevel:"minimal"},{thinkingLevel:"low"},null];
   for(;;){
-    const model=GEMINI_MODELS[gIdx];tries++;
-    const tc=new AbortController();const tmo=setTimeout(()=>tc.abort(),30000);const onAb=()=>tc.abort();signal.addEventListener("abort",onAb);
-    const gc={temperature:0.8};const th=/gemini-3/.test(model)?TH3[gThink]:(gThink<2?{thinkingBudget:0}:null);if(th)gc.thinkingConfig=th;
-    let full="";
+    for(let k=0;k<N&&(busyUntil[GEMINI_MODELS[mi%N]]||0)>Date.now();k++)mi++;
+    const model=GEMINI_MODELS[mi%N];tries++;
+    const tc=new AbortController();const tmo=setTimeout(()=>{log("gemini timeout "+model);tc.abort()},20000);const t0=Date.now();let gotFirst=false;const onAb=()=>tc.abort();signal.addEventListener("abort",onAb);
+    const gc={temperature:0.7,maxOutputTokens:350};const th=/gemini-3/.test(model)?TH3[gThink]:(gThink<2?{thinkingBudget:0}:null);if(th)gc.thinkingConfig=th;
+    let full="",usage=null;
     try{
+      log("gemini send "+model+" thinking="+JSON.stringify(gc.thinkingConfig||null));
       const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,{method:"POST",signal:tc.signal,
         headers:{"Content-Type":"application/json","x-goog-api-key":key},
         body:JSON.stringify({systemInstruction:{parts:[{text:sysPrompt()}]},contents,generationConfig:gc})});
-      if(!res.ok){const t=await res.text();console.warn("Gemini",model,res.status,t);
-        if(res.status===400&&!/API key|API_KEY/i.test(t)){if(gThink<2){gThink++;tries--;continue}if(gIdx<GEMINI_MODELS.length-1){gIdx++;gThink=0;tries--;continue}}
-        if((res.status===404||/not found|not supported/i.test(t))&&gIdx<GEMINI_MODELS.length-1){gIdx++;tries--;gThink=0;continue}
+      log("gemini http "+res.status+" "+(Date.now()-t0)+"ms");
+      if(!res.ok){const t=await res.text();log("gemini error body "+t.replace(/\s+/g," ").slice(0,200));
+        if(res.status===400&&!/API key|API_KEY/i.test(t)){if(gThink<2){gThink++;tries--;continue}if(mi<N-1){mi++;if(mi-1===gIdx)gIdx=mi;gThink=0;tries--;continue}}
+        if((res.status===404||/not found|not supported/i.test(t))&&mi<N-1){if(mi===gIdx)gIdx++;mi++;tries--;gThink=0;continue}
+        if([429,500,502,503,504].includes(res.status)||/UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded/i.test(t)){busyUntil[model]=Date.now()+90000;if(busyHops<N-1){busyHops++;mi++;gThink=0;tries--;log("gemini busy, trying "+GEMINI_MODELS[mi%N]);continue}throw {ja:"Gemini がいま混み合っています。数秒たってから、もう一度話しかけてください。",busy:true}}
         if(/API key not valid|API_KEY_INVALID|PERMISSION_DENIED|SERVICE_DISABLED/i.test(t))throw {ja:"Gemini のカギが正しくないようです。「カギを入れ直す」から貼り直してください。",keys:true};
         if(res.status===429)throw {ja:"Gemini の無料枠が一時的にいっぱいです。1分ほど待ってからもう一度押してください。"};
         throw {ja:"Gemini でエラーが出ました（"+res.status+"："+t.replace(/\s+/g," ").slice(0,140)+"）"}}
@@ -228,12 +217,16 @@ async function gemini(messages,onText,signal){
       for(;;){const {value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
         let i;while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
           if(!line.startsWith("data:"))continue;try{const j=JSON.parse(line.slice(5));
-            const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");if(t){full+=t;onText(full)}}catch(e){}}}
-      if(!full.trim()){if(tries<3){if(gIdx<GEMINI_MODELS.length-1)gIdx++;continue}throw {ja:"Gemini から空の返事が来ました。もう一度押してください。"}}
+            if(j.usageMetadata)usage=j.usageMetadata;
+            const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");if(t){if(!gotFirst){gotFirst=true;log("gemini first text "+(Date.now()-t0)+"ms")}full+=t;onText(full)}}catch(e){}}}
+      if(!full.trim()){if(tries<3){mi++;continue}throw {ja:"Gemini から空の返事が来ました。もう一度押してください。"}}
+      log("gemini done "+(Date.now()-t0)+"ms, "+full.length+" chars, tokens in="+(usage?.promptTokenCount??"?")+" out="+(usage?.candidatesTokenCount??"?")+" think="+(usage?.thoughtsTokenCount??0)+" total="+(usage?.totalTokenCount??"?"));
+      if(usage)$("lat").title="tokens "+usage.totalTokenCount;
+      if($("warnt").textContent.startsWith("Gemini がいま"))warn("");
       return full;
     }catch(e){
       if(signal.aborted)throw e;
-      if(tc.signal.aborted){if(!full&&tries<3&&gIdx<GEMINI_MODELS.length-1){gIdx++;continue}throw {ja:"Gemini の返事が30秒来ませんでした。もう一度押してください。"}}
+      log("gemini exception "+(e&&(e.name+" "+e.message)));if(tc.signal.aborted){if(!full&&tries<2){mi++;gThink=0;continue}throw {ja:"Gemini の返事が20秒来ませんでした。もう一度話しかけてください。"}}
       if(e&&e.ja)throw e;
       console.warn("Gemini fetch failed",e);throw {ja:"Gemini に接続できませんでした（"+String(e&&e.message||e).slice(0,100)+"）。もう一度押してください。"};
     }finally{clearTimeout(tmo);signal.removeEventListener("abort",onAb)}
@@ -256,9 +249,9 @@ async function elAudio(text){
     const url=`https://api.elevenlabs.io/v1/text-to-speech/${v}/stream?output_format=mp3_44100_64&optimize_streaming_latency=2`;
     const body={text,model_id:model,voice_settings:{stability:0.5,similarity_boost:0.8,speed:Math.max(0.7,Math.min(1.2,+$("rate").value))}};
     if(!/multilingual_v2/.test(model))body.language_code=L().code;
-    let res;try{res=await fetch(url,{method:"POST",signal:AbortSignal.timeout(12000),headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
+    const te=Date.now();let res;try{res=await fetch(url,{method:"POST",signal:AbortSignal.timeout(12000),headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
     catch(e){elFail("ElevenLabs に接続できませんでした（"+String(e&&e.message||e).slice(0,80)+"）。今はChromeの声です。");return null}
-    if(res.ok){elWarned=false;if($("warnt").textContent.startsWith("ElevenLabs"))warn("");return await res.arrayBuffer()}
+    log("tts http "+res.status+" "+(Date.now()-te)+"ms "+model);if(res.ok){elWarned=false;if($("warnt").textContent.startsWith("ElevenLabs"))warn("");return await res.arrayBuffer()}
     const t=(await res.text()).replace(/\s+/g," ");
     if(/quota|credits/i.test(t)){elDead=true;elFail("ElevenLabs の今月の無料分を使い切りました。今はChromeの声です。");return null}
     if(/invalid_api_key|API key ID/i.test(t)){elDead=true;elFail("ElevenLabs のカギが違います。貼ったのは「カギのID」で、本当のカギ（sk_ で始まる長い文字）ではありません。ElevenLabs で新しいカギを作り、作った直後に表示される sk_ で始まる文字をコピーして、下のボタンから貼り直してください。",true);return null}
@@ -271,10 +264,11 @@ async function elAudio(text){
 function browserSay(text){return new Promise(r=>{let done=false;const fin=()=>{if(!done){done=true;clearTimeout(t);r()}};const t=setTimeout(fin,2500+text.length*150);
   try{const u=new SpeechSynthesisUtterance(text);u.lang=L().locale;u.rate=+$("rate").value;
   const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith(lang));const m=vs.find(v=>/jorge|thomas|diego|daniel|nicolas|juan|male/i.test(v.name));if(m||vs[0])u.voice=m||vs[0];
-  u.onend=u.onerror=fin;speechSynthesis.speak(u)}catch(e){fin()}})}
+  u.onend=u.onerror=fin;u.onstart=markSound;speechSynthesis.speak(u)}catch(e){fin()}})}
+function markSound(){if(firstSound&&tEnd){firstSound=false;const ms=Date.now()-tEnd;log("end of speech -> first sound "+ms+"ms (pause "+$("wait").value+"s)");$("lat").textContent="反応 "+(ms/1000).toFixed(1)+"秒"}}
 function playBuf(ab){return new Promise(async r=>{let done=false,t=null;const fin=()=>{if(!done){done=true;clearTimeout(t);curSrc=null;r(true)}};
   try{if(!actx)throw 0;if(actx.state!=="running")await actx.resume();const buf=await actx.decodeAudioData(ab);
-    const src=actx.createBufferSource();src.buffer=buf;src.connect(actx.destination);src.onended=fin;curSrc=src;src.start(0);t=setTimeout(fin,buf.duration*1000+1500)}
+    const src=actx.createBufferSource();src.buffer=buf;src.connect(actx.destination);src.onended=fin;curSrc=src;src.start(0);markSound();t=setTimeout(fin,buf.duration*1000+1500)}
   catch(e){done=true;r(false)}})}
 let playQ=[],playing=false,playDone=null,speakGen=0;
 function speakLine(text){
@@ -329,8 +323,7 @@ function onFrame(d){
   else if(!V.on){V.speechMs=Math.max(0,V.speechMs-ms);V.floor=V.floor*0.97+Math.min(rms,0.05)*0.03}
   if(V.on){V.frames.push(f);V.totalMs+=ms;if(rms<=thr)V.silenceMs+=ms;
     const w=+$("wait").value*1000;
-    $("live").textContent=V.silenceMs>250?"送るまで あと "+Math.max(0,(w-V.silenceMs)/1000).toFixed(1)+" 秒（続けて話せばそのまま録音します）":"録音中… "+(V.totalMs/1000).toFixed(1)+" 秒";
-    $("cd").hidden=V.silenceMs<=250;$("cdbar").style.width=Math.min(100,V.silenceMs/w*100)+"%";
+    $("live").textContent="聞こえています…";
     if(V.silenceMs>=+$("wait").value*1000||V.totalMs>25000)finishTurn()}
   else{V.pre.push(f);if(V.pre.length>4)V.pre.shift()}
 }
@@ -343,22 +336,29 @@ function toWav(frames,inRate){
   new Uint8Array(buf,44).set(new Uint8Array(pcm.buffer));
   let bin="";const u=new Uint8Array(buf);for(let i=0;i<u.length;i+=0x8000)bin+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(bin);
 }
+let tEnd=0,firstSound=false;
 function finishTurn(){
   if(state!=="listen"||!V.on)return;
-  const frames=V.frames,dur=V.totalMs;vadReset();
+  // drop the trailing pause (keep 0.2 s) so less audio is uploaded
+  const fms=4096/V.rate*1000,cut=Math.max(0,Math.floor((V.silenceMs-200)/fms));
+  const frames=cut?V.frames.slice(0,V.frames.length-cut):V.frames,dur=V.totalMs-cut*fms;
+  tEnd=Date.now()-V.silenceMs;firstSound=true;vadReset();
   if(dur<400){log("too short, ignored");return}
-  state="think";log("send audio "+Math.round(dur)+"ms");$("live").textContent="（"+(dur/1000).toFixed(1)+"秒の声を送りました。文字にしています…）";
+  state="think";log("send audio "+Math.round(dur)+"ms");$("live").textContent="…";
   ask(null,false,toWav(frames,V.rate));
 }
-$("copylog").onclick=()=>{const txt="版 2026-12-12 16:10\n"+navigator.userAgent+"\nstate="+state+" mic="+micReady+"\n"+LOG.join("\n");
+$("copylog").onclick=()=>{const txt="版 2026-12-12 16:35\n"+navigator.userAgent+"\nstate="+state+" mic="+micReady+"\n"+LOG.join("\n");
   navigator.clipboard.writeText(txt).then(()=>{$("copylog").textContent="コピーしました"; setTimeout(()=>$("copylog").textContent="ログをコピー",2000)}).catch(()=>{warn("コピーできませんでした。")})};
 
 async function ask(userText,hidden,audio){
+  try{return await ask2(userText,hidden,audio)}catch(e){log("ask crashed "+(e&&(e.stack||e.message)||e));state="idle";running=false;setUI("idle","エラーが起きました。もう一度丸いボタンを押してください");}
+}
+async function ask2(userText,hidden,audio){
   const h=hist[lang];
   if(userText)h.push({role:"user",content:userText,hidden});
   if(audio)h.push({role:"user",content:"…",audio:true});
   const uIdx=h.length-1;
-  const msgs=h.slice(-20).map((m,i,arr)=>audio&&i===arr.length-1?{role:"user",parts:[{inline_data:{mime_type:"audio/wav",data:audio}},{text:"(This is my spoken turn. Transcribe it on the @@HEARD@@ line, then reply.)"}]}:{role:m.role,content:m.content});if(msgs[0]?.role!=="user")msgs.unshift({role:"user",content:"(Start.)"});
+  const msgs=h.slice(-8).map((m,i,arr)=>audio&&i===arr.length-1?{role:"user",parts:[{inline_data:{mime_type:"audio/wav",data:audio}},{text:"(This is my spoken turn. Transcribe it on the @@HEARD@@ line, then reply.)"}]}:{role:m.role,content:m.content});if(msgs[0]?.role!=="user")msgs.unshift({role:"user",content:"(Start.)"});
   h.push({role:"assistant",content:""});const idx=h.length-1;renderLog();
   state="think";setUI("think");abortC=new AbortController();stopSpeaking();const gen=speakGen;
   let spoken=0,first=true;
@@ -381,6 +381,7 @@ async function ask(userText,hidden,audio){
   }catch(e){
     h.pop();if(audio)h.pop();save();renderLog();log("ask error "+(e&&(e.ja||e.message)));
     if(abortC.signal.aborted)return;
+    if(e&&e.busy&&running&&audio){warn(e.ja);state="idle";listen();return}
     state="idle";running=false;setUI("idle",e&&e.ja||(framed?"プレビュー画面ではネットが使えません。ファイルをダウンロードしてChromeで開いてください":"通信できませんでした。インターネット接続を確認して、もう一度押してください"));if(e&&e.keys)showKeys(true);return;
   }
   state="speak";setUI("speak");
@@ -419,8 +420,9 @@ $("log").onclick=e=>{unlockAudio();const b=e.target.closest(".again");if(!b)retu
   p.say.split(/(?<=[.!?…])\s+/).forEach(s=>s.trim()&&speakLine(s.trim()))};
 const swap=l=>{if(l===lang)return;$("stop").onclick();lang=l;location.hash=l;applyLang();setUI("idle")};
 $("t-es").onclick=()=>swap("es");$("t-fr").onclick=()=>swap("fr");
+window.addEventListener("error",e=>log("js error "+e.message+" @"+e.lineno));window.addEventListener("unhandledrejection",e=>log("unhandled "+(e.reason&&(e.reason.ja||e.reason.message)||e.reason)));
 window.addEventListener("hashchange",()=>{const l=location.hash.slice(1);if(LANGS[l])swap(l)});
-for(const id of ["level","voice","rate","wait"]){const el=$(id),k=id==="wait"?"wait3":id;el.value=store.get(k,el.value);el.oninput=()=>{store.set(k,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
+for(const id of ["level","voice","rate","wait"]){const el=$(id),k=id==="wait"?"wait4":id;el.value=store.get(k,el.value);el.oninput=()=>{store.set(k,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
 $("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value;
 $("topic").onchange=()=>store.set("topic."+lang,$("topic").value);
 $("testv").onclick=()=>{unlockAudio();stopSpeaking();speakLine(lang==="es"?"Hola, soy Diego. ¿Cómo estás?":"Bonjour, je suis Antoine. Ça va ?")};
