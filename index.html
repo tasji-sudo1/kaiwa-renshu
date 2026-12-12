@@ -97,7 +97,7 @@ select,input[type=range]{width:100%;min-height:44px;border-radius:10px;border:1p
       <label>話題<select id="topic"></select></label>
       <label>声<select id="voice"><option value="el">ElevenLabs（Diego / Antoine）</option><option value="browser">Chromeの声（予備）</option></select></label>
       <label>話す速さ <span id="ratev">0.8</span><input type="range" id="rate" min="0.7" max="1.2" step="0.05" value="0.8"></label>
-      <label>話し終わりの待ち時間 <span id="waitv">2.5</span>秒<input type="range" id="wait" min="1.5" max="5" step="0.5" value="2.5"></label>
+      <label>話し終わりの待ち時間 <span id="waitv">1.2</span>秒<input type="range" id="wait" min="0.8" max="4" step="0.2" value="1.2"></label>
     </div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="testv">声を試す</button></div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="editkeys">カギを入れ直す</button></div>
@@ -126,8 +126,8 @@ const LEVELS={
   A2:`beginner. 1 or 2 short sentences, at most about 10 words each, present tense and simple past, everyday vocabulary, simple questions.`,
   B1:`intermediate. Natural everyday speech, 1 to 3 sentences, all common tenses.`
 };
-const GEMINI_MODELS=["gemini-3.8-flash","gemini-flash-latest","gemini-2.5-flash"];
-const EL_MODELS=["eleven_v4","eleven_multilingual_v2","eleven_flash_v2_5"];
+const GEMINI_MODELS=["gemini-3.8-flash-lite","gemini-flash-lite-latest","gemini-3.8-flash","gemini-flash-latest","gemini-2.5-flash-lite","gemini-2.5-flash"];
+const EL_MODELS=["eleven_flash_v2_5","eleven_turbo_v2_5","eleven_multilingual_v2"];
 const store={get(k,d){try{const v=localStorage.getItem("tutor."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("tutor."+k,JSON.stringify(v))}catch(e){}}};
 
 let lang=(location.hash==="#fr")?"fr":(location.hash==="#es"?"es":store.get("lang","es"));
@@ -139,7 +139,7 @@ function warn(t){const w=$("warn");w.textContent=t;w.style.display=t?"block":"no
 function L(){return LANGS[lang]}
 const keys=()=>({g:store.get("gkey",""),e:store.get("ekey","")});
 function showKeys(force){const k=keys();$("keys").hidden=!(force||!k.g);$("gkey").value=k.g;$("ekey").value=k.e}
-$("savekeys").onclick=()=>{store.set("gkey",$("gkey").value.trim());store.set("ekey",$("ekey").value.trim());elDead=false;eIdx=0;showKeys();warn("");setUI("idle")};
+$("savekeys").onclick=()=>{store.set("gkey",$("gkey").value.trim());store.set("ekey",$("ekey").value.trim());elDead=false;eIdx=0;elWarned=false;showKeys();warn("");setUI("idle")};
 $("editkeys").onclick=()=>{showKeys(true);$("keys").scrollIntoView({behavior:"smooth"})};
 
 function setUI(s,msg){
@@ -195,19 +195,19 @@ async function gemini(messages,onText,signal){
   const key=keys().g;if(!key)throw {ja:"Gemini のカギが入っていません。上の欄に貼ってください。",keys:true};
   const contents=[];for(const m of messages){const role=m.role==="assistant"?"model":"user";const last=contents[contents.length-1];
     if(last&&last.role===role)last.parts[0].text+="\n"+m.content;else contents.push({role,parts:[{text:m.content}]})}
-  let think=true,tries=0;
+  let think=0,tries=0;const TH3=[{thinkingLevel:"minimal"},{thinkingLevel:"low"},null];
   for(;;){
     const model=GEMINI_MODELS[gIdx];tries++;
     const tc=new AbortController();const tmo=setTimeout(()=>tc.abort(),30000);const onAb=()=>tc.abort();signal.addEventListener("abort",onAb);
-    const gc={temperature:0.8};if(think)gc.thinkingConfig=/gemini-3/.test(model)?{thinkingLevel:"low"}:{thinkingBudget:0};
+    const gc={temperature:0.8};const th=/gemini-3/.test(model)?TH3[think]:(think<2?{thinkingBudget:0}:null);if(th)gc.thinkingConfig=th;
     let full="";
     try{
       const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,{method:"POST",signal:tc.signal,
         headers:{"Content-Type":"application/json","x-goog-api-key":key},
         body:JSON.stringify({systemInstruction:{parts:[{text:sysPrompt()}]},contents,generationConfig:gc})});
       if(!res.ok){const t=await res.text();console.warn("Gemini",model,res.status,t);
-        if(think&&res.status===400&&/thinking/i.test(t)){think=false;continue}
-        if((res.status===404||/not found|not supported/i.test(t))&&gIdx<GEMINI_MODELS.length-1){gIdx++;continue}
+        if(think<2&&res.status===400&&/thinking/i.test(t)){think++;tries--;continue}
+        if((res.status===404||/not found|not supported/i.test(t))&&gIdx<GEMINI_MODELS.length-1){gIdx++;tries--;think=0;continue}
         if(/API key not valid|API_KEY_INVALID|PERMISSION_DENIED|SERVICE_DISABLED/i.test(t))throw {ja:"Gemini のカギが正しくないようです。「カギを入れ直す」から貼り直してください。",keys:true};
         if(res.status===429)throw {ja:"Gemini の無料枠が一時的にいっぱいです。1分ほど待ってからもう一度押してください。"};
         throw {ja:"Gemini でエラーが出ました（"+res.status+"："+t.replace(/\s+/g," ").slice(0,140)+"）"}}
@@ -230,19 +230,26 @@ async function gemini(messages,onText,signal){
 /* ---- ElevenLabs voice, sentence by sentence ---- */
 const player=new Audio();player.preservesPitch=true;
 let playQ=[],playing=false,playDone=null,speakGen=0;
+let elWarned=false;
+function elFail(msg){if(!elWarned){elWarned=true;warn(msg)}console.warn(msg)}
 async function elAudio(text){
-  const key=keys().e;if(!key||elDead||$("voice").value!=="el")return null;
+  if($("voice").value!=="el")return null;
+  const key=keys().e;if(!key){elFail("ElevenLabs のカギが入っていないので、Chromeの声で話しています。「カギを入れ直す」から ElevenLabs のカギを貼ってください。");return null}
+  if(elDead)return null;
   for(;;){
-    const model=EL_MODELS[eIdx],v=L().voiceId;let url,body;
-    if(/^eleven_v[34]/.test(model)){url="https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128";body={inputs:[{text,voice_id:v}],model_id:model,language_code:L().code}}
-    else{url=`https://api.elevenlabs.io/v1/text-to-speech/${v}?output_format=mp3_44100_128`;body={text,model_id:model};if(!/multilingual_v2/.test(model))body.language_code=L().code}
-    let res;try{res=await fetch(url,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json",Accept:"audio/mpeg"},body:JSON.stringify(body)})}catch(e){return null}
-    if(res.ok)return URL.createObjectURL(await res.blob());
-    const t=await res.text();
-    if(/quota|credit|limit/i.test(t)){elDead=true;warn("ElevenLabs の今月の無料分を使い切りました。今はChromeの声で続けます。");return null}
-    if(res.status===401){elDead=true;warn("ElevenLabs のカギが正しくないようです。「カギを入れ直す」から貼り直してください（今はChromeの声）。");return null}
+    const model=EL_MODELS[eIdx],v=L().voiceId;
+    const url=`https://api.elevenlabs.io/v1/text-to-speech/${v}/stream?output_format=mp3_44100_64&optimize_streaming_latency=2`;
+    const body={text,model_id:model,voice_settings:{stability:0.5,similarity_boost:0.8,speed:Math.max(0.7,Math.min(1.2,+$("rate").value))}};
+    if(!/multilingual_v2/.test(model))body.language_code=L().code;
+    let res;try{res=await fetch(url,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
+    catch(e){elFail("ElevenLabs に接続できませんでした（"+String(e&&e.message||e).slice(0,80)+"）。今はChromeの声です。");return null}
+    if(res.ok){elWarned=false;if($("warn").textContent.startsWith("ElevenLabs"))warn("");return URL.createObjectURL(await res.blob())}
+    const t=(await res.text()).replace(/\s+/g," ");
+    if(/quota|credits/i.test(t)){elDead=true;elFail("ElevenLabs の今月の無料分を使い切りました。今はChromeの声です。");return null}
+    if(res.status===401&&/permission|missing_permissions/i.test(t)){elDead=true;elFail("ElevenLabs のカギに「Text to Speech」の許可がありません。ElevenLabs のカギ設定で Text to Speech をオンにして作り直してください。（"+t.slice(0,120)+"）");return null}
+    if(res.status===401){elDead=true;elFail("ElevenLabs のカギが正しくないようです。「カギを入れ直す」から貼り直してください。（"+t.slice(0,120)+"）");return null}
     if(res.status>=400&&res.status<500&&res.status!==429&&eIdx<EL_MODELS.length-1){eIdx++;continue}
-    return null;
+    elFail("ElevenLabs でエラー（"+res.status+"："+t.slice(0,140)+"）。今はChromeの声です。");return null;
   }
 }
 function browserSay(text){return new Promise(r=>{try{const u=new SpeechSynthesisUtterance(text);u.lang=L().locale;u.rate=+$("rate").value;
@@ -257,7 +264,7 @@ async function pump(gen){
   while(playQ.length&&gen===speakGen){
     const it=playQ.shift();const url=await it.url;if(gen!==speakGen)break;
     if(state!=="speak"&&state!=="think"&&state!=="replay"){}
-    if(url){player.src=url;player.playbackRate=+$("rate").value;
+    if(url){player.src=url;player.playbackRate=1;
       await new Promise(r=>{player.onended=player.onerror=r;player.play().catch(r)});URL.revokeObjectURL(url)}
     else await browserSay(it.text);
   }
@@ -338,7 +345,7 @@ $("log").onclick=e=>{const b=e.target.closest(".again");if(!b)return;stopSpeakin
 const swap=l=>{if(l===lang)return;$("stop").onclick();lang=l;location.hash=l;applyLang();setUI("idle")};
 $("t-es").onclick=()=>swap("es");$("t-fr").onclick=()=>swap("fr");
 window.addEventListener("hashchange",()=>{const l=location.hash.slice(1);if(LANGS[l])swap(l)});
-for(const id of ["level","voice","rate","wait"]){const el=$(id);el.value=store.get(id,el.value);el.oninput=()=>{store.set(id,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
+for(const id of ["level","voice","rate","wait"]){const el=$(id),k=id==="wait"?"wait2":id;el.value=store.get(k,el.value);el.oninput=()=>{store.set(k,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
 $("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value;
 $("topic").onchange=()=>store.set("topic."+lang,$("topic").value);
 $("testv").onclick=()=>{stopSpeaking();speakLine(lang==="es"?"Hola, soy Diego. ¿Cómo estás?":"Bonjour, je suis Antoine. Ça va ?")};
