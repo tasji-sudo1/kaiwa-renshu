@@ -84,9 +84,10 @@ select,input[type=range]{width:100%;min-height:44px;border-radius:10px;border:1p
       <button class="btn" id="send" hidden>今の言葉を送る</button>
       <button class="btn" id="stop" hidden>会話を止める</button>
       <button class="btn" id="reset">最初からやり直す</button>
+      <button class="btn" id="keybtn">カギを入れ直す</button>
     </div>
   </div>
-  <div id="warn"></div>
+  <div id="warn"><span id="warnt"></span> <button class="btn" id="warnkey" hidden style="margin-top:8px;background:#fff;color:#10223a">カギを入れ直す</button></div>
   <div id="log" aria-live="polite"></div>
   <form class="type" id="typef"><input id="typein" placeholder="文字で書いて送ることもできます（日本語でもOK）" autocomplete="off"><button class="btn">送る</button></form>
   <details>
@@ -135,12 +136,16 @@ let hist={es:store.get("hist.es",[]),fr:store.get("hist.fr",[])};
 let state="idle",running=false,heard="",partial="",silenceT=null,abortC=null;
 let gThink=0,gIdx=0,eIdx=0,elDead=false;
 
-function warn(t){const w=$("warn");w.textContent=t;w.style.display=t?"block":"none"}
+function warn(t,key){$("warnt").textContent=t||"";$("warnkey").hidden=!key;$("warn").style.display=t?"block":"none"}
 function L(){return LANGS[lang]}
 const keys=()=>({g:store.get("gkey",""),e:store.get("ekey","")});
 function showKeys(force){const k=keys();$("keys").hidden=!(force||!k.g);$("gkey").value=k.g;$("ekey").value=k.e}
-$("savekeys").onclick=()=>{store.set("gkey",$("gkey").value.trim());store.set("ekey",$("ekey").value.trim());elDead=false;eIdx=0;elWarned=false;showKeys();warn("");setUI("idle")};
-$("editkeys").onclick=()=>{showKeys(true);$("keys").scrollIntoView({behavior:"smooth"})};
+$("savekeys").onclick=()=>{const g=$("gkey").value.trim(),ek=$("ekey").value.trim();
+  if(ek&&!/^sk_/.test(ek)){warn("ElevenLabs のカギは「sk_」で始まる長い文字です。今貼ったのは「カギのID」のようです。ElevenLabs の API Keys 画面で「Create API Key」を押し、作った直後に1回だけ表示される sk_ で始まるカギをコピーして貼ってください。",false);$("ekey").focus();return}
+  if(g&&!/^AIza/.test(g)){warn("Gemini のカギは「AIza」で始まる文字です。貼り直してください。");$("gkey").focus();return}
+  store.set("gkey",$("gkey").value.trim());store.set("ekey",$("ekey").value.trim());elDead=false;eIdx=0;elWarned=false;showKeys();warn("");setUI("idle")};
+const openKeys=()=>{showKeys(true);$("keys").scrollIntoView({behavior:"smooth",block:"center"});$("ekey").focus()};
+$("editkeys").onclick=openKeys;$("keybtn").onclick=openKeys;$("warnkey").onclick=openKeys;
 
 function setUI(s,msg){
   const m=$("mic");m.className=s==="idle"?"":s;
@@ -231,10 +236,10 @@ async function gemini(messages,onText,signal){
 const player=new Audio();player.preservesPitch=true;
 let playQ=[],playing=false,playDone=null,speakGen=0;
 let elWarned=false;
-function elFail(msg){if(!elWarned){elWarned=true;warn(msg)}console.warn(msg)}
+function elFail(msg,key){if(!elWarned){elWarned=true;warn(msg,key)}console.warn(msg)}
 async function elAudio(text){
   if($("voice").value!=="el")return null;
-  const key=keys().e;if(!key){elFail("ElevenLabs のカギが入っていないので、Chromeの声で話しています。「カギを入れ直す」から ElevenLabs のカギを貼ってください。");return null}
+  const key=keys().e;if(!key){elFail("ElevenLabs のカギが入っていないので、Chromeの声で話しています。下のボタンから ElevenLabs のカギを貼ってください。",true);return null}
   if(elDead)return null;
   for(;;){
     const model=EL_MODELS[eIdx],v=L().voiceId;
@@ -243,11 +248,12 @@ async function elAudio(text){
     if(!/multilingual_v2/.test(model))body.language_code=L().code;
     let res;try{res=await fetch(url,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
     catch(e){elFail("ElevenLabs に接続できませんでした（"+String(e&&e.message||e).slice(0,80)+"）。今はChromeの声です。");return null}
-    if(res.ok){elWarned=false;if($("warn").textContent.startsWith("ElevenLabs"))warn("");return URL.createObjectURL(await res.blob())}
+    if(res.ok){elWarned=false;if($("warnt").textContent.startsWith("ElevenLabs"))warn("");return URL.createObjectURL(await res.blob())}
     const t=(await res.text()).replace(/\s+/g," ");
     if(/quota|credits/i.test(t)){elDead=true;elFail("ElevenLabs の今月の無料分を使い切りました。今はChromeの声です。");return null}
-    if(res.status===401&&/permission|missing_permissions/i.test(t)){elDead=true;elFail("ElevenLabs のカギに「Text to Speech」の許可がありません。ElevenLabs のカギ設定で Text to Speech をオンにして作り直してください。（"+t.slice(0,120)+"）");return null}
-    if(res.status===401){elDead=true;elFail("ElevenLabs のカギが正しくないようです。「カギを入れ直す」から貼り直してください。（"+t.slice(0,120)+"）");return null}
+    if(/invalid_api_key|API key ID/i.test(t)){elDead=true;elFail("ElevenLabs のカギが違います。貼ったのは「カギのID」で、本当のカギ（sk_ で始まる長い文字）ではありません。ElevenLabs で新しいカギを作り、作った直後に表示される sk_ で始まる文字をコピーして、下のボタンから貼り直してください。",true);return null}
+    if(res.status===401&&/permission|missing_permissions/i.test(t)){elDead=true;elFail("ElevenLabs のカギに「Text to Speech」の許可がありません。ElevenLabs のカギ設定で Text to Speech をオンにして作り直してください。",true);return null}
+    if(res.status===401){elDead=true;elFail("ElevenLabs のカギが正しくないようです。下のボタンから貼り直してください。（"+t.slice(0,120)+"）",true);return null}
     if(res.status>=400&&res.status<500&&res.status!==429&&eIdx<EL_MODELS.length-1){eIdx++;continue}
     elFail("ElevenLabs でエラー（"+res.status+"："+t.slice(0,140)+"）。今はChromeの声です。");return null;
   }
