@@ -161,11 +161,10 @@ function applyLang(){
   $("t-es").setAttribute("aria-selected",lang==="es");$("t-fr").setAttribute("aria-selected",lang==="fr");
   const tp=$("topic"),cur=store.get("topic."+lang,L().topics[0]);
   tp.innerHTML=L().topics.map(t=>`<option${t===cur?" selected":""}>${t}</option>`).join("");
-  if(rec)rec.lang=L().locale;
   renderLog();store.set("lang",lang);
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function split(full){const i=full.indexOf(MARK);return i<0?{say:full.trim(),notes:""}:{say:full.slice(0,i).trim(),notes:full.slice(i+MARK.length).trim()}}
+function split(full){let i=full.indexOf(MARK);if(i<0){const m=full.match(/\n\s*[-*・]?\s*(訳|読み|訂正|語彙|返答例)\s*[:：]/);if(m){return {say:full.slice(0,m.index).trim(),notes:full.slice(m.index).trim()}}}return i<0?{say:full.trim(),notes:""}:{say:full.slice(0,i).trim(),notes:full.slice(i+MARK.length).trim()}}
 function notesHTML(n){return esc(n).replace(/^(\s*[-・*]?\s*)(訳|読み|訂正|語彙|返答例|説明)([:：])/gm,"$1<b>$2</b>$3")}
 function renderLog(){
   const h=hist[lang];
@@ -248,7 +247,7 @@ async function elAudio(text){
     const url=`https://api.elevenlabs.io/v1/text-to-speech/${v}/stream?output_format=mp3_44100_64&optimize_streaming_latency=2`;
     const body={text,model_id:model,voice_settings:{stability:0.5,similarity_boost:0.8,speed:Math.max(0.7,Math.min(1.2,+$("rate").value))}};
     if(!/multilingual_v2/.test(model))body.language_code=L().code;
-    let res;try{res=await fetch(url,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
+    let res;try{res=await fetch(url,{method:"POST",signal:AbortSignal.timeout(12000),headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
     catch(e){elFail("ElevenLabs に接続できませんでした（"+String(e&&e.message||e).slice(0,80)+"）。今はChromeの声です。");return null}
     if(res.ok){elWarned=false;if($("warnt").textContent.startsWith("ElevenLabs"))warn("");return await res.arrayBuffer()}
     const t=(await res.text()).replace(/\s+/g," ");
@@ -270,6 +269,7 @@ function playBuf(ab){return new Promise(async r=>{let done=false,t=null;const fi
   catch(e){done=true;r(false)}})}
 let playQ=[],playing=false,playDone=null,speakGen=0;
 function speakLine(text){
+  text=text.replace(/[*_#`]/g,"").trim();if(!text||/[\u3040-\u30ff\u4e00-\u9fff]/.test(text))return;
   const gen=speakGen;playQ.push({text,audio:elAudio(text)});
   if(!playing)pump(gen);
 }
@@ -285,34 +285,58 @@ async function pump(gen){
 function waitSpoken(){return playing||playQ.length?new Promise(r=>playDone=r):Promise.resolve()}
 function stopSpeaking(){speakGen++;playQ=[];try{curSrc&&curSrc.stop()}catch(e){}curSrc=null;try{speechSynthesis.cancel()}catch(e){}playing=false;if(playDone){const d=playDone;playDone=null;d()}}
 
-/* ---- Chrome speech recognition: a fresh recognizer for each of the learner's turns, with a watchdog ---- */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,recActive=false,recWant=false,recStartedAt=0,micDenied=false;
-function startRec(){
-  if(!SR||micDenied)return;
-  try{rec&&(rec.onend=rec.onresult=rec.onerror=null,rec.abort())}catch(e){}
-  const r=new SR();rec=r;r.continuous=true;r.interimResults=true;r.lang=L().locale;
-  r.onresult=e=>{if(rec!==r||state!=="listen")return;let fin="",inter="";
-    for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fin+=x[0].transcript;else inter+=x[0].transcript}
-    if(fin)heard=(heard+" "+fin).trim();partial=inter;showLive();armSilence()};
-  r.onstart=()=>{if(rec===r)recActive=true};
-  r.onend=()=>{if(rec!==r)return;recActive=false;
-    // the recognizer stopped by itself: keep what was heard, send it if the learner had spoken
-    if(state==="listen"&&partial){heard=(heard+" "+partial).trim();partial="";}
-    if(state==="listen"&&heard)armSilence()};
-  r.onerror=e=>{if(rec!==r)return;if(e.error==="not-allowed"||e.error==="service-not-allowed"){micDenied=true;recWant=false;warn("マイクが許可されていません。アドレスバー左のマークからマイクを「許可」にして、ページを読み込み直してください。");state="idle";running=false;setUI("idle")}};
-  recStartedAt=Date.now();recActive=false;
-  try{r.start()}catch(e){}
+/* ---- Chrome speech recognition ----
+   ONE continuous session stays open for the whole conversation. While the tutor is thinking or
+   speaking, results are ignored (so the tutor's own voice is never sent). Chrome ends sessions by
+   itself now and then (silence, network): we restart only after a real "end", with growing delays,
+   and never while a start is still pending, so the mic can't flicker on and off. */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,recPhase="off",recWant=false,recBackoff=400,recFails=0,recStartedAt=0,recRestartT=null,micDenied=false;
+let resLen=0,baseIdx=0,openIdx=-1,openText="",skipText="";   // results of this session before baseIdx belong to earlier turns / the tutor
+function recStart(){
+  if(!SR||micDenied||!recWant||recPhase!=="off")return;
+  clearTimeout(recRestartT);recRestartT=null;
+  const r=new SR();rec=r;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;r.lang=L().locale;
+  resLen=0;openIdx=-1;openText="";skipText="";baseIdx=state==="listen"?0:Infinity;
+  r.onstart=()=>{if(rec!==r)return;recPhase="on";};
+  r.onresult=e=>{if(rec!==r)return;resLen=e.results.length;
+    const lastR=e.results[e.results.length-1];if(lastR&&!lastR.isFinal){openIdx=e.results.length-1;openText=lastR[0].transcript}else{openIdx=-1;openText=""}
+    if(Date.now()-recStartedAt>4000||e.results.length){recFails=0;recBackoff=400;if($("warnt").textContent.startsWith("音声入力")||$("warnt").textContent.startsWith("マイクの聞き取り"))warn("")}
+    if(state!=="listen")return;
+    let fin="",inter="";
+    for(let i=Math.max(e.resultIndex,baseIdx);i<e.results.length;i++){const x=e.results[i];let t=x[0].transcript;
+      // the result that was still open when the learner's turn began may start with the tutor's echo: cut that part off
+      if(i===baseIdx&&skipText){t=t.startsWith(skipText)?t.slice(skipText.length):t}
+      if(x.isFinal)fin+=t+" ";else inter+=t}
+    if(fin.trim())heard=(heard+" "+fin).replace(/\s+/g," ").trim();
+    partial=inter.trim();showLive();armSilence()};
+  r.onerror=e=>{if(rec!==r)return;console.warn("speech error",e.error);
+    if(e.error==="not-allowed"||e.error==="service-not-allowed"){micDenied=true;recWant=false;
+      warn("マイクが許可されていません。アドレスバー左のマークをクリックしてマイクを「許可」にし、ページを読み込み直してください。");running=false;if(state==="listen"){state="idle";setUI("idle")}}
+    else if(e.error==="audio-capture"){warn("マイクが見つかりません。Macのマイク設定（システム設定 → プライバシーとセキュリティ → マイク → Google Chrome）を確認してください。")}
+    else if(e.error==="network"&&recFails>=3){warn("音声入力のサーバーにつながりません。ネット接続を確認してください（文字入力はできます）。")}};
+  r.onend=()=>{if(rec!==r)return;rec=null;recPhase="off";
+    // keep words already heard in this turn
+    if(state==="listen"&&partial){heard=(heard+" "+partial).trim();partial="";armSilence()}
+    if(!recWant||micDenied)return;
+    const quick=Date.now()-recStartedAt<3000;
+    if(quick){recFails++;recBackoff=Math.min(recBackoff*2,8000)}else{recFails=0;recBackoff=400}
+    if(recFails>=6){recWant=false;warn("マイクの聞き取りが何度も止まりました。丸いボタンを押すと、もう一度はじめます。");if(state==="listen"){state="idle";running=false;setUI("idle")}return}
+    recRestartT=setTimeout(recStart,quick?recBackoff:250)};
+  recStartedAt=Date.now();recPhase="starting";
+  try{r.start()}catch(err){console.warn(err);rec=null;recPhase="off";recFails++;recRestartT=setTimeout(recStart,recBackoff)}
 }
-function micOn(){recWant=true;startRec()}
-function micOff(){recWant=false;const r=rec;rec=null;recActive=false;try{r&&(r.onend=r.onresult=r.onerror=null,r.abort())}catch(e){}}
-if(!SR)warn("このブラウザでは音声入力が使えません。Google Chrome で開いてください（文字入力はできます）。");
-// watchdog: while it is the learner's turn, the recognizer must be running
-setInterval(()=>{if(state==="listen"&&recWant&&!recActive&&Date.now()-recStartedAt>1500)startRec()},700);
+function micOn(){if(!SR)return;recWant=true;if(recPhase==="off"&&!recRestartT)recStart()}
+function micOff(){recWant=false;clearTimeout(recRestartT);recRestartT=null;const r=rec;if(r){try{r.stop()}catch(e){}}}
+function micRelang(){if(rec){try{rec.stop()}catch(e){}}}   // onend restarts it in the new language
+// a new turn for the learner: ignore everything Chrome heard before this moment
+function beginTurn(){if(rec&&openIdx>=0){baseIdx=openIdx;skipText=openText}else{baseIdx=rec?resLen:0;skipText=""}heard="";partial="";showLive()}
+if(!SR)warn("このブラウザでは音声入力が使えません。Mac の Google Chrome で開いてください（文字入力はできます）。");
 
 async function ask(userText,hidden){
   const h=hist[lang];
   if(userText)h.push({role:"user",content:userText,hidden});
-  const msgs=h.map(m=>({role:m.role,content:m.content}));if(msgs[0]?.role!=="user")msgs.unshift({role:"user",content:"(Start.)"});
+  const msgs=h.slice(-20).map(m=>({role:m.role,content:m.content}));if(msgs[0]?.role!=="user")msgs.unshift({role:"user",content:"(Start.)"});
   h.push({role:"assistant",content:""});const idx=h.length-1;renderLog();
   state="think";setUI("think");abortC=new AbortController();stopSpeaking();const gen=speakGen;
   let spoken=0,first=true;
@@ -336,36 +360,40 @@ async function ask(userText,hidden){
   if(running)listen();else setUI("idle");
 }
 function listen(){
-  stopSpeaking();heard="";partial="";showLive();
+  stopSpeaking();
   if(!SR||micDenied){state="idle";setUI("idle","下の欄に文字で書いて送ってください");return}
-  state="wait";setTimeout(()=>{if(state!=="wait"||!running)return;state="listen";setUI("listen");micOn()},300); // short gap so the tutor's last word isn't heard
+  state="wait";
+  setTimeout(()=>{if(state!=="wait"||!running)return;beginTurn();state="listen";setUI("listen");micOn()},350); // let the last echo of the tutor fade
 }
 function sendHeard(){
   clearTimeout(silenceT);if(state!=="listen")return;
-  const t=(heard+" "+partial).trim();heard=partial="";showLive();
+  const t=(heard+" "+partial).replace(/\s+/g," ").trim();
   if(!t)return;
-  micOff();ask(t);
+  state="think";heard=partial="";baseIdx=Infinity;showLive();
+  ask(t);
 }
 
 $("mic").onclick=()=>{
   if(!keys().g){showKeys(true);warn("先に Gemini のカギを貼って「保存してはじめる」を押してください。");return}
+  unlockAudio();
+  if(SR&&!micDenied){recFails=0;recBackoff=400;micOn()}   // start the one mic session from this click (asks permission once)
   if(state==="listen"){sendHeard();return}
-  if(state==="think")return;
+  if(state==="think"||state==="wait")return;
   if(state==="speak"){abortC?.abort();stopSpeaking();state="idle"}
-  running=true;unlockAudio();
+  running=true;
   if(!hist[lang].length){ask("(The learner just connected. Greet them and open the conversation in the reply format, at their level.)",true);return}
   listen();
 };
 $("send").onclick=()=>sendHeard();
-$("stop").onclick=()=>{running=false;abortC?.abort();stopSpeaking();micOff();clearTimeout(silenceT);state="idle";setUI("idle","止めました。続けるときは丸いボタンを押してください")};
+$("stop").onclick=()=>{running=false;abortC?.abort();stopSpeaking();micOff();clearTimeout(silenceT);heard=partial="";showLive();state="idle";setUI("idle","止めました。続けるときは丸いボタンを押してください")};
 $("reset").onclick=()=>{$("stop").onclick();hist[lang]=[];save();renderLog();setUI("idle")};
 $("typef").onsubmit=e=>{e.preventDefault();unlockAudio();const v=$("typein").value.trim();if(!v||state==="think")return;$("typein").value="";
-  micOff();stopSpeaking();running=true;
+  if(state==="listen"||state==="wait")clearTimeout(silenceT);stopSpeaking();abortC?.abort();running=true;baseIdx=Infinity;heard=partial="";showLive();
   if(!hist[lang].length)hist[lang].push({role:"user",content:"(The learner just connected.)",hidden:true});
   ask(v)};
 $("log").onclick=e=>{unlockAudio();const b=e.target.closest(".again");if(!b)return;stopSpeaking();const p=split(hist[lang][+b.dataset.i].content);
   p.say.split(/(?<=[.!?…])\s+/).forEach(s=>s.trim()&&speakLine(s.trim()))};
-const swap=l=>{if(l===lang)return;$("stop").onclick();lang=l;location.hash=l;applyLang();setUI("idle")};
+const swap=l=>{if(l===lang)return;$("stop").onclick();lang=l;location.hash=l;applyLang();micRelang();setUI("idle")};
 $("t-es").onclick=()=>swap("es");$("t-fr").onclick=()=>swap("fr");
 window.addEventListener("hashchange",()=>{const l=location.hash.slice(1);if(LANGS[l])swap(l)});
 for(const id of ["level","voice","rate","wait"]){const el=$(id),k=id==="wait"?"wait2":id;el.value=store.get(k,el.value);el.oninput=()=>{store.set(k,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
