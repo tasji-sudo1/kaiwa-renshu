@@ -32,7 +32,7 @@ main{padding:16px}
 @keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 55%,transparent)}100%{box-shadow:0 0 0 34px transparent}}
 @media (prefers-reduced-motion:reduce){#mic.listen{animation:none;outline:6px solid var(--acc2)}}
 #status{font-weight:700;font-size:19px;text-align:center}
-#live{color:var(--soft);min-height:1.6em;text-align:center}
+#live{color:var(--ink);font:500 22px/1.4 Outfit,"Noto Sans JP",sans-serif;min-height:1.5em;text-align:center;max-width:700px}
 .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:10px 14px;min-height:44px;cursor:pointer}
 .btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
@@ -233,8 +233,10 @@ async function gemini(messages,onText,signal){
 }
 
 /* ---- ElevenLabs voice, sentence by sentence ---- */
-const player=new Audio();player.preservesPitch=true;
-let playQ=[],playing=false,playDone=null,speakGen=0;
+let actx=null;
+function unlockAudio(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state!=="running")actx.resume();const b=actx.createBuffer(1,1,22050),s=actx.createBufferSource();s.buffer=b;s.connect(actx.destination);s.start(0)}catch(e){}
+  try{const u=new SpeechSynthesisUtterance(" ");u.volume=0;speechSynthesis.speak(u)}catch(e){}}
+let curSrc=null;
 let elWarned=false;
 function elFail(msg,key){if(!elWarned){elWarned=true;warn(msg,key)}console.warn(msg)}
 async function elAudio(text){
@@ -248,7 +250,7 @@ async function elAudio(text){
     if(!/multilingual_v2/.test(model))body.language_code=L().code;
     let res;try{res=await fetch(url,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body)})}
     catch(e){elFail("ElevenLabs に接続できませんでした（"+String(e&&e.message||e).slice(0,80)+"）。今はChromeの声です。");return null}
-    if(res.ok){elWarned=false;if($("warnt").textContent.startsWith("ElevenLabs"))warn("");return URL.createObjectURL(await res.blob())}
+    if(res.ok){elWarned=false;if($("warnt").textContent.startsWith("ElevenLabs"))warn("");return await res.arrayBuffer()}
     const t=(await res.text()).replace(/\s+/g," ");
     if(/quota|credits/i.test(t)){elDead=true;elFail("ElevenLabs の今月の無料分を使い切りました。今はChromeの声です。");return null}
     if(/invalid_api_key|API key ID/i.test(t)){elDead=true;elFail("ElevenLabs のカギが違います。貼ったのは「カギのID」で、本当のカギ（sk_ で始まる長い文字）ではありません。ElevenLabs で新しいカギを作り、作った直後に表示される sk_ で始まる文字をコピーして、下のボタンから貼り直してください。",true);return null}
@@ -258,39 +260,54 @@ async function elAudio(text){
     elFail("ElevenLabs でエラー（"+res.status+"："+t.slice(0,140)+"）。今はChromeの声です。");return null;
   }
 }
-function browserSay(text){return new Promise(r=>{try{const u=new SpeechSynthesisUtterance(text);u.lang=L().locale;u.rate=+$("rate").value;
+function browserSay(text){return new Promise(r=>{let done=false;const fin=()=>{if(!done){done=true;clearTimeout(t);r()}};const t=setTimeout(fin,2500+text.length*150);
+  try{const u=new SpeechSynthesisUtterance(text);u.lang=L().locale;u.rate=+$("rate").value;
   const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith(lang));const m=vs.find(v=>/jorge|thomas|diego|daniel|nicolas|juan|male/i.test(v.name));if(m||vs[0])u.voice=m||vs[0];
-  u.onend=u.onerror=r;speechSynthesis.speak(u)}catch(e){r()}})}
+  u.onend=u.onerror=fin;speechSynthesis.speak(u)}catch(e){fin()}})}
+function playBuf(ab){return new Promise(async r=>{let done=false,t=null;const fin=()=>{if(!done){done=true;clearTimeout(t);curSrc=null;r(true)}};
+  try{if(!actx)throw 0;if(actx.state!=="running")await actx.resume();const buf=await actx.decodeAudioData(ab);
+    const src=actx.createBufferSource();src.buffer=buf;src.connect(actx.destination);src.onended=fin;curSrc=src;src.start(0);t=setTimeout(fin,buf.duration*1000+1500)}
+  catch(e){done=true;r(false)}})}
+let playQ=[],playing=false,playDone=null,speakGen=0;
 function speakLine(text){
-  const gen=speakGen;const item={text,url:elAudio(text)};playQ.push(item);
+  const gen=speakGen;playQ.push({text,audio:elAudio(text)});
   if(!playing)pump(gen);
 }
 async function pump(gen){
   playing=true;
   while(playQ.length&&gen===speakGen){
-    const it=playQ.shift();const url=await it.url;if(gen!==speakGen)break;
-    if(state!=="speak"&&state!=="think"&&state!=="replay"){}
-    if(url){player.src=url;player.playbackRate=1;
-      await new Promise(r=>{player.onended=player.onerror=r;player.play().catch(r)});URL.revokeObjectURL(url)}
-    else await browserSay(it.text);
+    const it=playQ.shift();const ab=await it.audio;if(gen!==speakGen)break;
+    const ok=ab?await playBuf(ab):false;
+    if(!ok&&gen===speakGen)await browserSay(it.text);
   }
-  playing=false;if(playDone){const d=playDone;playDone=null;d()}
+  if(gen===speakGen){playing=false;if(playDone){const d=playDone;playDone=null;d()}}
 }
 function waitSpoken(){return playing||playQ.length?new Promise(r=>playDone=r):Promise.resolve()}
-function stopSpeaking(){speakGen++;playQ=[];try{player.pause()}catch(e){}try{speechSynthesis.cancel()}catch(e){}if(playDone){const d=playDone;playDone=null;d()}playing=false}
+function stopSpeaking(){speakGen++;playQ=[];try{curSrc&&curSrc.stop()}catch(e){}curSrc=null;try{speechSynthesis.cancel()}catch(e){}playing=false;if(playDone){const d=playDone;playDone=null;d()}}
 
-/* ---- Chrome speech recognition (kept open, ignored while the tutor talks) ---- */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,recOn=false,recWant=false;
-if(SR){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang=L().locale;
-  rec.onresult=e=>{if(state!=="listen")return;let fin="",inter="";
-    for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fin+=r[0].transcript;else inter+=r[0].transcript}
+/* ---- Chrome speech recognition: a fresh recognizer for each of the learner's turns, with a watchdog ---- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,recActive=false,recWant=false,recStartedAt=0,micDenied=false;
+function startRec(){
+  if(!SR||micDenied)return;
+  try{rec&&(rec.onend=rec.onresult=rec.onerror=null,rec.abort())}catch(e){}
+  const r=new SR();rec=r;r.continuous=true;r.interimResults=true;r.lang=L().locale;
+  r.onresult=e=>{if(rec!==r||state!=="listen")return;let fin="",inter="";
+    for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fin+=x[0].transcript;else inter+=x[0].transcript}
     if(fin)heard=(heard+" "+fin).trim();partial=inter;showLive();armSilence()};
-  rec.onstart=()=>{recOn=true};
-  rec.onend=()=>{recOn=false;if(recWant)setTimeout(()=>{try{rec.start()}catch(e){}},250)};
-  rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){recWant=false;warn("マイクが許可されていません。アドレスバー左のマークからマイクを「許可」にして、ページを読み込み直してください。");state="idle";setUI("idle")}};
-}else warn("このブラウザでは音声入力が使えません。Google Chrome で開いてください（文字入力はできます）。");
-function micOn(){if(!rec)return;recWant=true;if(!recOn){try{rec.start()}catch(e){}}}
-function micOff(){recWant=false;try{rec&&rec.abort()}catch(e){}}
+  r.onstart=()=>{if(rec===r)recActive=true};
+  r.onend=()=>{if(rec!==r)return;recActive=false;
+    // the recognizer stopped by itself: keep what was heard, send it if the learner had spoken
+    if(state==="listen"&&partial){heard=(heard+" "+partial).trim();partial="";}
+    if(state==="listen"&&heard)armSilence()};
+  r.onerror=e=>{if(rec!==r)return;if(e.error==="not-allowed"||e.error==="service-not-allowed"){micDenied=true;recWant=false;warn("マイクが許可されていません。アドレスバー左のマークからマイクを「許可」にして、ページを読み込み直してください。");state="idle";running=false;setUI("idle")}};
+  recStartedAt=Date.now();recActive=false;
+  try{r.start()}catch(e){}
+}
+function micOn(){recWant=true;startRec()}
+function micOff(){recWant=false;const r=rec;rec=null;recActive=false;try{r&&(r.onend=r.onresult=r.onerror=null,r.abort())}catch(e){}}
+if(!SR)warn("このブラウザでは音声入力が使えません。Google Chrome で開いてください（文字入力はできます）。");
+// watchdog: while it is the learner's turn, the recognizer must be running
+setInterval(()=>{if(state==="listen"&&recWant&&!recActive&&Date.now()-recStartedAt>1500)startRec()},700);
 
 async function ask(userText,hidden){
   const h=hist[lang];
@@ -320,8 +337,8 @@ async function ask(userText,hidden){
 }
 function listen(){
   stopSpeaking();heard="";partial="";showLive();
-  if(!rec){state="idle";setUI("idle","下の欄に文字で書いて送ってください");return}
-  setTimeout(()=>{state="listen";setUI("listen");micOn()},300); // short gap so the tutor's last word isn't heard
+  if(!SR||micDenied){state="idle";setUI("idle","下の欄に文字で書いて送ってください");return}
+  state="wait";setTimeout(()=>{if(state!=="wait"||!running)return;state="listen";setUI("listen");micOn()},300); // short gap so the tutor's last word isn't heard
 }
 function sendHeard(){
   clearTimeout(silenceT);if(state!=="listen")return;
@@ -335,18 +352,18 @@ $("mic").onclick=()=>{
   if(state==="listen"){sendHeard();return}
   if(state==="think")return;
   if(state==="speak"){abortC?.abort();stopSpeaking();state="idle"}
-  running=true;player.play().catch(()=>{});
-  if(!hist[lang].length){micOn();setTimeout(()=>{if(state!=="listen")micOff()},50);ask("(The learner just connected. Greet them and open the conversation in the reply format, at their level.)",true);return}
+  running=true;unlockAudio();
+  if(!hist[lang].length){ask("(The learner just connected. Greet them and open the conversation in the reply format, at their level.)",true);return}
   listen();
 };
 $("send").onclick=()=>sendHeard();
 $("stop").onclick=()=>{running=false;abortC?.abort();stopSpeaking();micOff();clearTimeout(silenceT);state="idle";setUI("idle","止めました。続けるときは丸いボタンを押してください")};
 $("reset").onclick=()=>{$("stop").onclick();hist[lang]=[];save();renderLog();setUI("idle")};
-$("typef").onsubmit=e=>{e.preventDefault();const v=$("typein").value.trim();if(!v||state==="think")return;$("typein").value="";
+$("typef").onsubmit=e=>{e.preventDefault();unlockAudio();const v=$("typein").value.trim();if(!v||state==="think")return;$("typein").value="";
   micOff();stopSpeaking();running=true;
   if(!hist[lang].length)hist[lang].push({role:"user",content:"(The learner just connected.)",hidden:true});
   ask(v)};
-$("log").onclick=e=>{const b=e.target.closest(".again");if(!b)return;stopSpeaking();const p=split(hist[lang][+b.dataset.i].content);
+$("log").onclick=e=>{unlockAudio();const b=e.target.closest(".again");if(!b)return;stopSpeaking();const p=split(hist[lang][+b.dataset.i].content);
   p.say.split(/(?<=[.!?…])\s+/).forEach(s=>s.trim()&&speakLine(s.trim()))};
 const swap=l=>{if(l===lang)return;$("stop").onclick();lang=l;location.hash=l;applyLang();setUI("idle")};
 $("t-es").onclick=()=>swap("es");$("t-fr").onclick=()=>swap("fr");
@@ -354,7 +371,7 @@ window.addEventListener("hashchange",()=>{const l=location.hash.slice(1);if(LANG
 for(const id of ["level","voice","rate","wait"]){const el=$(id),k=id==="wait"?"wait2":id;el.value=store.get(k,el.value);el.oninput=()=>{store.set(k,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
 $("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value;
 $("topic").onchange=()=>store.set("topic."+lang,$("topic").value);
-$("testv").onclick=()=>{stopSpeaking();speakLine(lang==="es"?"Hola, soy Diego. ¿Cómo estás?":"Bonjour, je suis Antoine. Ça va ?")};
+$("testv").onclick=()=>{unlockAudio();stopSpeaking();speakLine(lang==="es"?"Hola, soy Diego. ¿Cómo estás?":"Bonjour, je suis Antoine. Ça va ?")};
 applyLang();showKeys();setUI("idle");
 let framed=false;try{framed=window.top!==window}catch(e){framed=true}
 if(framed||!/^(file|https?):$/.test(location.protocol)){warn("いまはプレビュー画面で開いているため、ネットとマイクが使えません。このファイルをダウンロードして、Google Chrome で開いてください（ファイルを右クリック →「このアプリケーションで開く」→ Google Chrome）。")}
