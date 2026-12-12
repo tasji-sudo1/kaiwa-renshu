@@ -106,10 +106,10 @@ select,input[type=range]{width:100%;min-height:44px;border-radius:10px;border:1p
     </div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="testv">声を試す</button></div>
     <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="editkeys">カギを入れ直す</button></div>
-    <p class="note">版 2026-12-12 16:35（画面の一番下にも出ています）</p>
+    <p class="note">版 2026-12-12 16:45（画面の一番下にも出ています）</p>
     <p class="note">日本語訳・カタカナ・返事の例は画面だけに出て、読み上げはされません。設定はこのブラウザに保存されます。</p>
   </details>
-  <p class="note" style="text-align:center">版 2026-12-12 16:35</p>
+  <p class="note" style="text-align:center">版 2026-12-12 16:45</p>
 </main>
 <script>
 {
@@ -184,7 +184,7 @@ ${MARK}
 訳: Japanese translation
 ${beg?"読み: katakana reading\n":""}訂正: correction of the learner's last line, or a short compliment (omit on first turn)
 ${beg?"返答例: 1-2 short answers: phrase（カタカナ）= 日本語":""}
-If the learner speaks Japanese, give the phrase they need. If my turn is audio, first write "@@HEARD@@ " + exact transcript on its own line ("@@HEARD@@ @@EMPTY@@" if no speech).`;
+If the learner speaks Japanese, give the phrase they need. If the learner's message is an audio recording, first write "@@HEARD@@ " + exact transcript on its own line ("@@HEARD@@ @@EMPTY@@" if no speech).`;
 }
 
 /* ---- Gemini (streaming) ---- */
@@ -198,7 +198,7 @@ async function gemini(messages,onText,signal){
     for(let k=0;k<N&&(busyUntil[GEMINI_MODELS[mi%N]]||0)>Date.now();k++)mi++;
     const model=GEMINI_MODELS[mi%N];tries++;
     const tc=new AbortController();const tmo=setTimeout(()=>{log("gemini timeout "+model);tc.abort()},20000);const t0=Date.now();let gotFirst=false;const onAb=()=>tc.abort();signal.addEventListener("abort",onAb);
-    const gc={temperature:0.7,maxOutputTokens:350};const th=/gemini-3/.test(model)?TH3[gThink]:(gThink<2?{thinkingBudget:0}:null);if(th)gc.thinkingConfig=th;
+    const gc={temperature:0.7,maxOutputTokens:700};const th=/gemini-3/.test(model)?TH3[gThink]:(gThink<2?{thinkingBudget:0}:null);if(th)gc.thinkingConfig=th;
     let full="",usage=null;
     try{
       log("gemini send "+model+" thinking="+JSON.stringify(gc.thinkingConfig||null));
@@ -310,17 +310,20 @@ async function micInit(){
   micStream.getAudioTracks()[0].onended=()=>{log("mic track ended");micReady=false;warn("マイクが切れました。丸いボタンを押すと、つなぎ直します。")};
   micReady=true;log("mic ready "+micStream.getAudioTracks()[0].label+" @"+V.rate+"Hz");return true;
 }
-function vadReset(){try{$("cd").hidden=true;$("live").textContent=""}catch(e){}
+function vadReset(){V.floor=Math.min(V.floor,0.004);try{$("cd").hidden=true;$("live").textContent=""}catch(e){}
   V.on=false;V.frames=[];V.pre=[];V.speechMs=0;V.silenceMs=0;V.totalMs=0;V.peak=0}
 let lvlShown=0;
-function onFrame(d){
+let lastFrame=0;
+setInterval(()=>{if(state==="listen"&&micReady&&Date.now()-lastFrame>1500){log("mic frames stopped, audio="+(actx&&actx.state)+" track="+(micStream&&micStream.getAudioTracks()[0].readyState));if(actx)actx.resume().catch(()=>{});lastFrame=Date.now()}},1000);
+function onFrame(d){lastFrame=Date.now();
   const f=new Float32Array(d);let sum=0;for(let i=0;i<f.length;i++)sum+=f[i]*f[i];const rms=Math.sqrt(sum/f.length),ms=f.length/V.rate*1000;
   lvlShown=Math.max(rms,lvlShown*0.7);$("lvl").style.width=Math.min(100,lvlShown*900)+"%";
-  if(state!=="listen"){V.floor=V.floor*0.95+Math.min(rms,0.05)*0.05;return}
-  const thr=Math.max(0.012,V.floor*3);
+  if(state!=="listen")return;   // never learn the noise level from the tutor's own voice
+  const thr=Math.min(0.03,Math.max(0.01,V.floor*3));
+  V.mon=(V.mon||0)+ms;V.max=Math.max(V.max||0,rms);if(V.mon>=2000){log("listen level max="+V.max.toFixed(3)+" thr="+thr.toFixed(3)+(V.on?" (recording)":""));V.mon=0;V.max=0}
   if(rms>thr){V.speechMs+=ms;V.silenceMs=0;V.peak=Math.max(V.peak,rms);
     if(!V.on&&V.speechMs>=170){V.on=true;V.frames=V.pre.slice();setUI("listen","聞いています…（話し終わったら少し待つと送られます）");log("speech start rms="+rms.toFixed(3)+" thr="+thr.toFixed(3))}}
-  else if(!V.on){V.speechMs=Math.max(0,V.speechMs-ms);V.floor=V.floor*0.97+Math.min(rms,0.05)*0.03}
+  else if(!V.on){V.speechMs=Math.max(0,V.speechMs-ms);if(rms<0.01)V.floor=V.floor*0.97+rms*0.03}
   if(V.on){V.frames.push(f);V.totalMs+=ms;if(rms<=thr)V.silenceMs+=ms;
     const w=+$("wait").value*1000;
     $("live").textContent="聞こえています…";
@@ -343,11 +346,11 @@ function finishTurn(){
   const fms=4096/V.rate*1000,cut=Math.max(0,Math.floor((V.silenceMs-200)/fms));
   const frames=cut?V.frames.slice(0,V.frames.length-cut):V.frames,dur=V.totalMs-cut*fms;
   tEnd=Date.now()-V.silenceMs;firstSound=true;vadReset();
-  if(dur<400){log("too short, ignored");return}
+  if(dur<300){log("too short ("+Math.round(dur)+"ms), ignored");return}
   state="think";log("send audio "+Math.round(dur)+"ms");$("live").textContent="…";
   ask(null,false,toWav(frames,V.rate));
 }
-$("copylog").onclick=()=>{const txt="版 2026-12-12 16:35\n"+navigator.userAgent+"\nstate="+state+" mic="+micReady+"\n"+LOG.join("\n");
+$("copylog").onclick=()=>{const txt="版 2026-12-12 16:45\n"+navigator.userAgent+"\nstate="+state+" mic="+micReady+"\n"+LOG.join("\n");
   navigator.clipboard.writeText(txt).then(()=>{$("copylog").textContent="コピーしました"; setTimeout(()=>$("copylog").textContent="ログをコピー",2000)}).catch(()=>{warn("コピーできませんでした。")})};
 
 async function ask(userText,hidden,audio){
@@ -376,7 +379,7 @@ async function ask2(userText,hidden,audio){
   try{
     const text=await gemini(msgs,full=>{const bd=body(full);if(empty)return;h[idx].content=bd;feed(bd,false);const b=$("log").lastElementChild;if(b&&b.classList.contains("tu"))b.querySelector(".say").textContent=split(bd).say},abortC.signal);
     const bd=body(text);
-    if(empty||(audio&&!bd.trim())){log("no speech in audio");h.splice(uIdx,2);save();renderLog();state="idle";if(running)listen();else setUI("idle");return}
+    if(empty||(audio&&!bd.trim())){log("no speech in audio (gemini said empty)");warn("聞き取れませんでした。もう少し大きな声で、もう一度どうぞ。");h.splice(uIdx,2);save();renderLog();state="idle";if(running)listen();else setUI("idle");return}
     h[idx].content=bd;feed(bd,true);save();renderLog();
   }catch(e){
     h.pop();if(audio)h.pop();save();renderLog();log("ask error "+(e&&(e.ja||e.message)));
@@ -394,7 +397,7 @@ function listen(){
   stopSpeaking();
   if(!micReady){state="idle";setUI("idle",micDenied?"下の欄に文字で書いて送ってください":"丸いボタンを押して話してください");return}
   state="wait";
-  setTimeout(()=>{if(state!=="wait"||!running)return;vadReset();state="listen";setUI("listen");log("listening")},350); // let the tutor's last echo fade
+  setTimeout(()=>{if(state!=="wait"||!running)return;vadReset();state="listen";setUI("listen");if(actx&&actx.state!=="running"){actx.resume().catch(()=>{})}log("listening (audio "+(actx&&actx.state)+")")},350); // let the tutor's last echo fade
 }
 function sendHeard(){if(state==="listen"&&V.on)finishTurn()}
 
