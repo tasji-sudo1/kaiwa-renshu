@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>スペイン語・フランス語 会話練習</title>
+<meta name="claude:search" content="A hands-free spoken conversation tutor for Spanish and French beginners. Press the big round button, speak, and the tutor answers aloud in short, slow sentences while Japanese translations, katakana readings and example replies appear on screen. A switch at the top changes between Spanish and French. Like a voice-mode language partner or speaking practice app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#eef3f9);--soft:light-dark(#5a6b80,#9fb0c4);--line:light-dark(#dbe3ec,#22344b);--card:light-dark(#f3f7fb,#12233a);--acc:#c8102e;--acc2:#ffb400;--on:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+body.fr{--acc:#1f4fd8;--acc2:#e8443a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;font-size:16px}
+header{background:var(--acc);color:var(--on);padding:14px 16px 0}
+.wrap{max-width:860px;margin:0 auto}
+h1{font:700 clamp(24px,4.5vw,34px)/1.1 Outfit,"Noto Sans JP",sans-serif;margin:0 0 12px}
+.tabs{display:flex;gap:6px}
+.tabs button{flex:1;border:0;border-radius:14px 14px 0 0;padding:12px 8px;min-height:52px;background:rgba(255,255,255,.18);color:var(--on);font-weight:700;font-size:18px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+.tabs small{display:block;font-weight:400;font-size:13px;opacity:.85}
+main{padding:16px}
+.stage{display:grid;justify-items:center;gap:10px;padding:18px 0 8px}
+#mic{width:min(46vw,190px);aspect-ratio:1;border-radius:50%;border:0;background:var(--acc);color:var(--on);cursor:pointer;display:grid;place-items:center;box-shadow:0 0 0 0 var(--acc);transition:transform .15s}
+#mic svg{width:42%;height:42%}
+#mic:focus-visible{outline:4px solid var(--acc2);outline-offset:4px}
+#mic.listen{animation:pulse 1.4s infinite}
+#mic.speak{background:var(--acc2);color:#10223a}
+#mic.think{opacity:.7}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 55%,transparent)}100%{box-shadow:0 0 0 34px transparent}}
+@media (prefers-reduced-motion:reduce){#mic.listen{animation:none;outline:6px solid var(--acc2)}}
+#status{font-weight:700;font-size:19px;text-align:center}
+#live{color:var(--soft);min-height:1.6em;text-align:center}
+.row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:10px 14px;min-height:44px;cursor:pointer}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#log{display:grid;gap:12px;margin-top:18px}
+.msg{border-radius:16px;padding:12px 14px}
+.me{background:var(--card);justify-self:end;max-width:85%}
+.me .who{color:var(--soft);font-size:13px}
+.tu{border:2px solid var(--acc);background:var(--bg)}
+.tu .say{font:500 21px/1.4 Outfit,"Noto Sans JP",sans-serif}
+.tu .who{color:var(--acc);font-size:13px;font-weight:700}
+.notes{margin-top:8px;border-top:1px solid var(--line);padding-top:8px;font-size:16px;white-space:pre-wrap}
+.notes b{color:var(--acc)}
+.again{margin-top:6px;font-size:14px;min-height:36px;padding:4px 10px}
+form.type{display:flex;gap:8px;margin-top:16px}
+form.type input{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg);color:var(--ink)}
+details{margin-top:22px;border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+summary{cursor:pointer;font-weight:700;min-height:32px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin-top:10px}
+label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+#keys{border:2px solid var(--acc);border-radius:16px;padding:12px 16px;margin-top:8px}#keys input{min-height:44px;border-radius:10px;border:1px solid var(--line);padding:8px;background:var(--bg);color:var(--ink)}
+select,input[type=range]{width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px}
+.note{font-size:13px;color:var(--soft);margin-top:10px}
+#warn{display:none;background:var(--acc2);color:#10223a;border-radius:12px;padding:10px 14px;margin-top:12px;font-size:15px}
+</style>
+</head>
+<body class="es">
+<header><div class="wrap">
+  <h1>会話練習 <span id="tname">Diego</span>と話そう</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="t-es" aria-selected="true">スペイン語<small>Español · Diego</small></button>
+    <button role="tab" id="t-fr" aria-selected="false">フランス語<small>Français · Antoine</small></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <section id="keys" hidden>
+    <h2 style="font:700 22px Outfit,'Noto Sans JP',sans-serif;margin:8px 0">はじめに：カギを2つ貼りつけてください（1回だけ）</h2>
+    <p class="note" style="font-size:15px">カギの場所：<a href="https://aistudio.google.com/apikey" target="_blank">Gemini（Google AI Studio）</a> ／ <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank">ElevenLabs</a>。貼ったカギはこのパソコンのChromeの中だけに保存されます。</p>
+    <div class="grid">
+      <label>Google Gemini のカギ（AI Studio）<input id="gkey" type="password" autocomplete="off" placeholder="AIza..."></label>
+      <label>ElevenLabs のカギ<input id="ekey" type="password" autocomplete="off" placeholder="sk_..."></label>
+    </div>
+    <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="savekeys" style="background:var(--acc);color:#fff;border:0">保存してはじめる</button></div>
+  </section>
+  <div class="stage">
+    <button id="mic" aria-label="会話をはじめる"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg></button>
+    <div id="status">丸いボタンを押すと会話がはじまります</div>
+    <div id="live"></div>
+    <div class="row">
+      <button class="btn" id="send" hidden>今の言葉を送る</button>
+      <button class="btn" id="stop" hidden>会話を止める</button>
+      <button class="btn" id="reset">最初からやり直す</button>
+    </div>
+  </div>
+  <div id="warn"></div>
+  <div id="log" aria-live="polite"></div>
+  <form class="type" id="typef"><input id="typein" placeholder="文字で書いて送ることもできます（日本語でもOK）" autocomplete="off"><button class="btn">送る</button></form>
+  <details>
+    <summary>設定（レベル・話題・声・速さ）</summary>
+    <div class="grid">
+      <label>レベル<select id="level">
+        <option value="A1">A1 まったくの初心者</option><option value="A2">A2 初級</option><option value="B1">B1 中級</option></select></label>
+      <label>話題<select id="topic"></select></label>
+      <label>声<select id="voice"><option value="el">ElevenLabs（Diego / Antoine）</option><option value="browser">Chromeの声（予備）</option></select></label>
+      <label>話す速さ <span id="ratev">0.8</span><input type="range" id="rate" min="0.7" max="1.2" step="0.05" value="0.8"></label>
+      <label>話し終わりの待ち時間 <span id="waitv">2.5</span>秒<input type="range" id="wait" min="1.5" max="5" step="0.5" value="2.5"></label>
+    </div>
+    <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="testv">声を試す</button></div>
+    <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="editkeys">カギを入れ直す</button></div>
+    <p class="note">日本語訳・カタカナ・返事の例は画面だけに出て、読み上げはされません。設定はこのブラウザに保存されます。</p>
+  </details>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const MARK="@@NOTES@@";
+const LANGS={
+  es:{name:"Spanish",locale:"es-ES",code:"es",tutor:"Diego",voiceId:"6pV0uY9VW422oJZ2Xyle",desc:"a friendly male tutor in his 30s from Madrid who has also lived in Mexico City",
+    extra:"Use neutral Peninsular Spanish (tú). If the learner asks about Latin American usage, explain the differences in the notes.",
+    topics:["フリートーク","自己紹介","趣味","旅行（スペイン・中南米）","レストランで注文","道を尋ねる","仕事","週末の予定","サッカー","映画・音楽"]},
+  fr:{name:"French",locale:"fr-FR",code:"fr",tutor:"Antoine",voiceId:"W1DSPi0GAaR1OzK7GUUR",desc:"a calm, warm French tutor from Paris in his fifties, very patient with complete beginners",
+    extra:"Use natural spoken French from France, tu by default. Mention liaisons or elisions only when they caused a mistake.",
+    topics:["フリートーク","自己紹介","カフェで注文（パリ）","駅で道や切符をたずねる","ホテルのチェックイン","仕事の自己紹介","パーティーで世間話","趣味","週末の予定"]}
+};
+const LEVELS={
+  A1:`complete beginner who knows almost no words yet.
+- Speak 1 or 2 very short sentences per turn, at most about 6 words each.
+- Only the most common everyday words and the present tense. No idioms or slang.
+- Ask one simple question at a time that can be answered with one or two words, often offering a choice or a yes/no question.
+- Repeat key words. If the learner seems lost, say it again even more simply.
+- Treat Japanese answers as normal: reply with the short phrase they need and invite them to repeat it.`,
+  A2:`beginner. 1 or 2 short sentences, at most about 10 words each, present tense and simple past, everyday vocabulary, simple questions.`,
+  B1:`intermediate. Natural everyday speech, 1 to 3 sentences, all common tenses.`
+};
+const GEMINI_MODELS=["gemini-3.8-flash","gemini-flash-latest","gemini-2.5-flash"];
+const EL_MODELS=["eleven_v4","eleven_multilingual_v2","eleven_flash_v2_5"];
+const store={get(k,d){try{const v=localStorage.getItem("tutor."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("tutor."+k,JSON.stringify(v))}catch(e){}}};
+
+let lang=(location.hash==="#fr")?"fr":(location.hash==="#es"?"es":store.get("lang","es"));
+let hist={es:store.get("hist.es",[]),fr:store.get("hist.fr",[])};
+let state="idle",running=false,heard="",partial="",silenceT=null,abortC=null;
+let gIdx=0,eIdx=0,elDead=false;
+
+function warn(t){const w=$("warn");w.textContent=t;w.style.display=t?"block":"none"}
+function L(){return LANGS[lang]}
+const keys=()=>({g:store.get("gkey",""),e:store.get("ekey","")});
+function showKeys(force){const k=keys();$("keys").hidden=!(force||!k.g);$("gkey").value=k.g;$("ekey").value=k.e}
+$("savekeys").onclick=()=>{store.set("gkey",$("gkey").value.trim());store.set("ekey",$("ekey").value.trim());elDead=false;eIdx=0;showKeys();warn("");setUI("idle")};
+$("editkeys").onclick=()=>{showKeys(true);$("keys").scrollIntoView({behavior:"smooth"})};
+
+function setUI(s,msg){
+  const m=$("mic");m.className=s==="idle"?"":s;
+  const tx={idle:"丸いボタンを押すと話せます",listen:"聞いています… 話し終わったら少し待つと送られます",think:L().tutor+"が考えています…",speak:L().tutor+"が話しています（ボタンを押すと止めて話せます）"};
+  $("status").textContent=msg||tx[s];
+  $("send").hidden=s!=="listen";$("stop").hidden=!running;
+}
+function showLive(){$("live").textContent=(heard+" "+partial).trim()}
+function armSilence(){clearTimeout(silenceT);silenceT=setTimeout(()=>{if(state==="listen"&&(heard||partial).trim())sendHeard()},+$("wait").value*1000)}
+
+function applyLang(){
+  document.body.className=lang;$("tname").textContent=L().tutor;
+  $("t-es").setAttribute("aria-selected",lang==="es");$("t-fr").setAttribute("aria-selected",lang==="fr");
+  const tp=$("topic"),cur=store.get("topic."+lang,L().topics[0]);
+  tp.innerHTML=L().topics.map(t=>`<option${t===cur?" selected":""}>${t}</option>`).join("");
+  if(rec)rec.lang=L().locale;
+  renderLog();store.set("lang",lang);
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function split(full){const i=full.indexOf(MARK);return i<0?{say:full.trim(),notes:""}:{say:full.slice(0,i).trim(),notes:full.slice(i+MARK.length).trim()}}
+function notesHTML(n){return esc(n).replace(/^(\s*[-・*]?\s*)(訳|読み|訂正|語彙|返答例|説明)([:：])/gm,"$1<b>$2</b>$3")}
+function renderLog(){
+  const h=hist[lang];
+  $("log").innerHTML=h.map((m,i)=>m.role==="user"?(m.hidden?"":`<div class="msg me"><div class="who">あなた</div>${esc(m.content)}</div>`)
+    :(()=>{const p=split(m.content);return `<div class="msg tu"><div class="who">${esc(L().tutor)}</div><div class="say">${esc(p.say)}</div>${p.notes?`<div class="notes">${notesHTML(p.notes)}</div>`:""}<button class="btn again" data-i="${i}">もう一度聞く</button></div>`})()).join("");
+  $("log").lastElementChild?.scrollIntoView({block:"nearest",behavior:"smooth"});
+}
+function save(){hist[lang]=hist[lang].slice(-40);store.set("hist."+lang,hist[lang])}
+
+function sysPrompt(){
+  const l=L(),lv=$("level").value,topic=$("topic").value,beg=lv!=="B1";
+  return `You are ${l.tutor}, ${l.desc}. You are a patient ${l.name} conversation partner for a Japanese native speaker. This is a live voice conversation, like a phone call: everything before the notes marker is read aloud by text-to-speech.
+
+Learner level: ${lv}, ${LEVELS[lv]}
+${topic==="フリートーク"?"Free conversation: follow the learner's interests.":"Conversation topic chosen by the learner (in Japanese): "+topic+". Steer the conversation or a simple role-play around it."}
+${l.extra}
+
+Reply format, every turn:
+1. Your spoken reply in ${l.name} only. Keep it short, as described for the level. Usually end with a question. No emoji, markdown, lists, parentheses, romanization or Japanese in this part.
+2. A line containing exactly ${MARK}
+3. Notes in Japanese for the screen only, each on its own line, no markdown, in this order:
+訳: Japanese translation of your spoken reply.
+${beg?"読み: your spoken reply written in katakana.\n":""}訂正: if the learner's last message had mistakes, quote it and give the natural ${l.name} with a short reason in Japanese; if it was fine, a short compliment. Omit on the first turn.
+語彙: 1 to 3 useful words: word（カタカナ）= meaning. Omit if nothing useful.
+${beg?`返答例: one or two very short answers the learner could say next, each as: ${l.name} phrase（カタカナ）= 日本語.`:""}
+
+Rules: corrections go in the notes, not the spoken part. The learner's words come from speech recognition, so ignore glitches and missing punctuation. If the learner speaks Japanese or does not understand, help in very simple ${l.name} and explain in the notes. Answer Japanese grammar questions in the notes. Be warm and encouraging.`;
+}
+
+/* ---- Gemini (streaming) ---- */
+async function gemini(messages,onText,signal){
+  const key=keys().g;if(!key)throw {ja:"Gemini のカギが入っていません。上の欄に貼ってください。",keys:true};
+  const contents=[];for(const m of messages){const role=m.role==="assistant"?"model":"user";const last=contents[contents.length-1];
+    if(last&&last.role===role)last.parts[0].text+="\n"+m.content;else contents.push({role,parts:[{text:m.content}]})}
+  for(;;){
+    const model=GEMINI_MODELS[gIdx];
+    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,{method:"POST",signal,
+      headers:{"Content-Type":"application/json","x-goog-api-key":key},
+      body:JSON.stringify({systemInstruction:{parts:[{text:sysPrompt()}]},contents,generationConfig:{temperature:0.8}})});
+    if(!res.ok){const t=await res.text();
+      if((res.status===404||/not found|not supported/i.test(t))&&gIdx<GEMINI_MODELS.length-1){gIdx++;continue}
+      if(/API key not valid|API_KEY_INVALID|PERMISSION_DENIED/i.test(t))throw {ja:"Gemini のカギが正しくないようです。「カギを入れ直す」から貼り直してください。",keys:true};
+      if(res.status===429)throw {ja:"Gemini の無料枠が一時的にいっぱいです。1分ほど待ってからもう一度押してください。"};
+      throw {ja:"Gemini でエラーが出ました（"+res.status+"）。もう一度押してください。"}}
+    const rd=res.body.getReader(),dec=new TextDecoder();let buf="",full="";
+    for(;;){const {value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
+      let i;while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+        if(!line.startsWith("data:"))continue;try{const j=JSON.parse(line.slice(5));
+          const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");if(t){full+=t;onText(full)}}catch(e){}}}
+    return full;
+  }
+}
+
+/* ---- ElevenLabs voice, sentence by sentence ---- */
+const player=new Audio();player.preservesPitch=true;
+let playQ=[],playing=false,playDone=null,speakGen=0;
+async function elAudio(text){
+  const key=keys().e;if(!key||elDead||$("voice").value!=="el")return null;
+  for(;;){
+    const model=EL_MODELS[eIdx],v=L().voiceId;let url,body;
+    if(/^eleven_v[34]/.test(model)){url="https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128";body={inputs:[{text,voice_id:v}],model_id:model,language_code:L().code}}
+    else{url=`https://api.elevenlabs.io/v1/text-to-speech/${v}?output_format=mp3_44100_128`;body={text,model_id:model};if(!/multilingual_v2/.test(model))body.language_code=L().code}
+    let res;try{res=await fetch(url,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json",Accept:"audio/mpeg"},body:JSON.stringify(body)})}catch(e){return null}
+    if(res.ok)return URL.createObjectURL(await res.blob());
+    const t=await res.text();
+    if(/quota|credit|limit/i.test(t)){elDead=true;warn("ElevenLabs の今月の無料分を使い切りました。今はChromeの声で続けます。");return null}
+    if(res.status===401){elDead=true;warn("ElevenLabs のカギが正しくないようです。「カギを入れ直す」から貼り直してください（今はChromeの声）。");return null}
+    if(res.status>=400&&res.status<500&&res.status!==429&&eIdx<EL_MODELS.length-1){eIdx++;continue}
+    return null;
+  }
+}
+function browserSay(text){return new Promise(r=>{try{const u=new SpeechSynthesisUtterance(text);u.lang=L().locale;u.rate=+$("rate").value;
+  const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith(lang));const m=vs.find(v=>/jorge|thomas|diego|daniel|nicolas|juan|male/i.test(v.name));if(m||vs[0])u.voice=m||vs[0];
+  u.onend=u.onerror=r;speechSynthesis.speak(u)}catch(e){r()}})}
+function speakLine(text){
+  const gen=speakGen;const item={text,url:elAudio(text)};playQ.push(item);
+  if(!playing)pump(gen);
+}
+async function pump(gen){
+  playing=true;
+  while(playQ.length&&gen===speakGen){
+    const it=playQ.shift();const url=await it.url;if(gen!==speakGen)break;
+    if(state!=="speak"&&state!=="think"&&state!=="replay"){}
+    if(url){player.src=url;player.playbackRate=+$("rate").value;
+      await new Promise(r=>{player.onended=player.onerror=r;player.play().catch(r)});URL.revokeObjectURL(url)}
+    else await browserSay(it.text);
+  }
+  playing=false;if(playDone){const d=playDone;playDone=null;d()}
+}
+function waitSpoken(){return playing||playQ.length?new Promise(r=>playDone=r):Promise.resolve()}
+function stopSpeaking(){speakGen++;playQ=[];try{player.pause()}catch(e){}try{speechSynthesis.cancel()}catch(e){}if(playDone){const d=playDone;playDone=null;d()}playing=false}
+
+/* ---- Chrome speech recognition (kept open, ignored while the tutor talks) ---- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,recOn=false,recWant=false;
+if(SR){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang=L().locale;
+  rec.onresult=e=>{if(state!=="listen")return;let fin="",inter="";
+    for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fin+=r[0].transcript;else inter+=r[0].transcript}
+    if(fin)heard=(heard+" "+fin).trim();partial=inter;showLive();armSilence()};
+  rec.onstart=()=>{recOn=true};
+  rec.onend=()=>{recOn=false;if(recWant)setTimeout(()=>{try{rec.start()}catch(e){}},250)};
+  rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){recWant=false;warn("マイクが許可されていません。アドレスバー左のマークからマイクを「許可」にして、ページを読み込み直してください。");state="idle";setUI("idle")}};
+}else warn("このブラウザでは音声入力が使えません。Google Chrome で開いてください（文字入力はできます）。");
+function micOn(){if(!rec)return;recWant=true;if(!recOn){try{rec.start()}catch(e){}}}
+function micOff(){recWant=false;try{rec&&rec.abort()}catch(e){}}
+
+async function ask(userText,hidden){
+  const h=hist[lang];
+  if(userText)h.push({role:"user",content:userText,hidden});
+  const msgs=h.map(m=>({role:m.role,content:m.content}));if(msgs[0]?.role!=="user")msgs.unshift({role:"user",content:"(Start.)"});
+  h.push({role:"assistant",content:""});const idx=h.length-1;renderLog();
+  state="think";setUI("think");abortC=new AbortController();stopSpeaking();const gen=speakGen;
+  let spoken=0,first=true;
+  const feed=(full,done)=>{
+    const {say}=split(full);const rest=say.slice(spoken);const parts=rest.split(/(?<=[.!?…])\s+/);
+    const ready=(done||full.includes(MARK))?parts:parts.slice(0,-1);
+    for(const s of ready){if(s.trim()){speakLine(s.trim());if(first){first=false;state="speak";setUI("speak")}}spoken+=s.length;spoken+=say.slice(spoken).match(/^\s*/)[0].length}
+  };
+  try{
+    const text=await gemini(msgs,full=>{h[idx].content=full;feed(full,false);const b=$("log").lastElementChild;if(b)b.querySelector(".say").textContent=split(full).say},abortC.signal);
+    h[idx].content=text;feed(text,true);save();renderLog();
+  }catch(e){
+    h.pop();save();renderLog();
+    if(abortC.signal.aborted)return;
+    state="idle";running=false;setUI("idle",e&&e.ja||(framed?"プレビュー画面ではネットが使えません。ファイルをダウンロードしてChromeで開いてください":"通信できませんでした。インターネット接続を確認して、もう一度押してください"));if(e&&e.keys)showKeys(true);return;
+  }
+  state="speak";setUI("speak");
+  await waitSpoken();
+  if(state!=="speak"||gen!==speakGen)return;
+  state="idle";
+  if(running)listen();else setUI("idle");
+}
+function listen(){
+  stopSpeaking();heard="";partial="";showLive();
+  if(!rec){state="idle";setUI("idle","下の欄に文字で書いて送ってください");return}
+  setTimeout(()=>{state="listen";setUI("listen");micOn()},300); // short gap so the tutor's last word isn't heard
+}
+function sendHeard(){
+  clearTimeout(silenceT);if(state!=="listen")return;
+  const t=(heard+" "+partial).trim();heard=partial="";showLive();
+  if(!t)return;
+  micOff();ask(t);
+}
+
+$("mic").onclick=()=>{
+  if(!keys().g){showKeys(true);warn("先に Gemini のカギを貼って「保存してはじめる」を押してください。");return}
+  if(state==="listen"){sendHeard();return}
+  if(state==="think")return;
+  if(state==="speak"){abortC?.abort();stopSpeaking();state="idle"}
+  running=true;player.play().catch(()=>{});
+  if(!hist[lang].length){micOn();setTimeout(()=>{if(state!=="listen")micOff()},50);ask("(The learner just connected. Greet them and open the conversation in the reply format, at their level.)",true);return}
+  listen();
+};
+$("send").onclick=()=>sendHeard();
+$("stop").onclick=()=>{running=false;abortC?.abort();stopSpeaking();micOff();clearTimeout(silenceT);state="idle";setUI("idle","止めました。続けるときは丸いボタンを押してください")};
+$("reset").onclick=()=>{$("stop").onclick();hist[lang]=[];save();renderLog();setUI("idle")};
+$("typef").onsubmit=e=>{e.preventDefault();const v=$("typein").value.trim();if(!v||state==="think")return;$("typein").value="";
+  micOff();stopSpeaking();running=true;
+  if(!hist[lang].length)hist[lang].push({role:"user",content:"(The learner just connected.)",hidden:true});
+  ask(v)};
+$("log").onclick=e=>{const b=e.target.closest(".again");if(!b)return;stopSpeaking();const p=split(hist[lang][+b.dataset.i].content);
+  p.say.split(/(?<=[.!?…])\s+/).forEach(s=>s.trim()&&speakLine(s.trim()))};
+const swap=l=>{if(l===lang)return;$("stop").onclick();lang=l;location.hash=l;applyLang();setUI("idle")};
+$("t-es").onclick=()=>swap("es");$("t-fr").onclick=()=>swap("fr");
+window.addEventListener("hashchange",()=>{const l=location.hash.slice(1);if(LANGS[l])swap(l)});
+for(const id of ["level","voice","rate","wait"]){const el=$(id);el.value=store.get(id,el.value);el.oninput=()=>{store.set(id,el.value);$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value}}
+$("ratev").textContent=$("rate").value;$("waitv").textContent=$("wait").value;
+$("topic").onchange=()=>store.set("topic."+lang,$("topic").value);
+$("testv").onclick=()=>{stopSpeaking();speakLine(lang==="es"?"Hola, soy Diego. ¿Cómo estás?":"Bonjour, je suis Antoine. Ça va ?")};
+applyLang();showKeys();setUI("idle");
+let framed=false;try{framed=window.top!==window}catch(e){framed=true}
+if(framed||!/^(file|https?):$/.test(location.protocol)){warn("いまはプレビュー画面で開いているため、ネットとマイクが使えません。このファイルをダウンロードして、Google Chrome で開いてください（ファイルを右クリック →「このアプリケーションで開く」→ Google Chrome）。")}
+}
+</script>
+</body>
+</html>
